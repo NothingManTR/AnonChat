@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { SoundEngine } from '../audio/chimes';
 import {
   buildInviteHash,
   derivePublicRoomSecret,
@@ -24,7 +25,16 @@ import { VoiceEngine, type VoiceSnapshot } from '../network/voiceEngine';
 import { prepareOutgoingFile } from '../protocol/media';
 import { sanitizeNickname, type RoomMode } from '../protocol/types';
 import { ChatView } from './ChatView';
-import { IconEye, IconEyeOff, IconFlame, IconLock, IconRadio, IconShield } from './Icons';
+import {
+  IconBell,
+  IconBellOff,
+  IconEye,
+  IconEyeOff,
+  IconFlame,
+  IconLock,
+  IconRadio,
+  IconShield,
+} from './Icons';
 import { LandingView } from './LandingView';
 import { InviteModal, RelayAuditModal, SasModal, SecurityModelModal } from './Modals';
 import { generateRandomNickname } from './nicknames';
@@ -54,6 +64,10 @@ export function App() {
   const poolRef = useRef<NostrRelayPool | null>(null);
   if (!poolRef.current) {
     poolRef.current = new NostrRelayPool();
+  }
+  const soundRef = useRef<SoundEngine | null>(null);
+  if (!soundRef.current) {
+    soundRef.current = new SoundEngine();
   }
 
   const engineRef = useRef<RoomEngine | null>(null);
@@ -94,6 +108,7 @@ export function App() {
   const [unlockPassInput, setUnlockPassInput] = useState('');
   const [autoVeil, setAutoVeil] = useState(false);
   const [isVeiled, setIsVeiled] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(false);
   const [toast, setToast] = useState<{ msg: string; danger: boolean } | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,6 +119,26 @@ export function App() {
       document.title = t.pageTitle;
     }
   }, [t]);
+
+  // Unlock Web Audio on first user interaction & clear background tab title alert on focus
+  useEffect(() => {
+    const unlockAudio = () => soundRef.current?.unlock();
+    const restoreTitle = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        document.title = tRef.current.pageTitle;
+      }
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    window.addEventListener('focus', restoreTitle);
+    document.addEventListener('visibilitychange', restoreTitle);
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+      window.removeEventListener('focus', restoreTitle);
+      document.removeEventListener('visibilitychange', restoreTitle);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string, danger = false) => {
     setToast({ msg, danger });
@@ -185,10 +220,18 @@ export function App() {
         mode,
         label,
         nickname,
+        formatJoinNotice: (senderName) => tRef.current.peerJoinedRoom(senderName),
         formatLeaveNotice: (isRandom, senderName) =>
           isRandom
             ? tRef.current.peerLeftRandom(senderName)
             : tRef.current.peerLeftRoom(senderName),
+        onPeerJoined: () => {
+          if (mode !== 'private') return;
+          soundRef.current?.playPeerJoined();
+          if (typeof document !== 'undefined' && document.hidden) {
+            document.title = tRef.current.tabTitlePeerJoined;
+          }
+        },
       });
 
       if (welcomeNotice) {
@@ -334,6 +377,10 @@ export function App() {
       const criteria = { lang, topic, nickname };
       const matcher = new RandomMatchmaker(pool, {
         onMatched: (result: MatchResult) => {
+          soundRef.current?.playMatchFound();
+          if (typeof document !== 'undefined' && document.hidden) {
+            document.title = tRef.current.tabTitleMatched;
+          }
           void mountRoom(
             result.material,
             'random',
@@ -564,6 +611,21 @@ export function App() {
 
             <button
               type="button"
+              class={`btn btn-sm ${soundMuted ? '' : 'btn-ghost'}`}
+              onClick={() => {
+                soundRef.current?.unlock();
+                const muted = soundRef.current?.toggleMute() ?? !soundMuted;
+                setSoundMuted(muted);
+                showToast(muted ? t.soundOffToast : t.soundOnToast);
+              }}
+              title={t.soundTitle}
+            >
+              {soundMuted ? <IconBellOff size={13} /> : <IconBell size={13} />}
+              {soundMuted ? t.soundOff : t.soundOn}
+            </button>
+
+            <button
+              type="button"
               class={`btn btn-sm ${autoVeil ? '' : 'btn-ghost'}`}
               onClick={() => {
                 const next = !autoVeil;
@@ -721,8 +783,8 @@ export function App() {
             voice={voiceSnapshot}
             connectedRelayCount={connectedRelays}
             totalRelayCount={relayStatuses.length}
-            onSendText={async (txt, ttl) => {
-              await engineRef.current?.sendText(txt, ttl);
+            onSendText={async (txt, ttl, replyTo) => {
+              await engineRef.current?.sendText(txt, ttl, replyTo);
             }}
             onSendFile={async (file, ttl) => {
               const prepared = await prepareOutgoingFile(file);

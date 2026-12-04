@@ -141,6 +141,7 @@ describe('RoomEngine End-to-End Integration (Mock Ephemeral Relay)', () => {
     const matB = await deriveRoomMaterial(secret);
     const matEve = await deriveRoomMaterial(generateRoomSecret());
 
+    const joinedEvents: string[] = [];
     const alice = new RoomEngine({
       transport: new MockRelayClient(hub),
       material: matA,
@@ -149,6 +150,7 @@ describe('RoomEngine End-to-End Integration (Mock Ephemeral Relay)', () => {
       nickname: 'Alice',
       presenceIntervalMs: 60_000,
       ttlSweepIntervalMs: 60_000,
+      onPeerJoined: (name) => joinedEvents.push(name),
     });
     const bob = new RoomEngine({
       transport: new MockRelayClient(hub),
@@ -173,7 +175,25 @@ describe('RoomEngine End-to-End Integration (Mock Ephemeral Relay)', () => {
     await waitFor(
       () =>
         bob.getSnapshot().messages.some((m) => m.text === 'Çok gizli mesaj 12345' && m.senderName === 'Alice') &&
-        bob.getSnapshot().peers.length >= 1
+        bob.getSnapshot().peers.length >= 1 &&
+        joinedEvents.includes('Bob')
+    );
+
+    // Join chime callback fires strictly ONCE per peer in private rooms
+    expect(joinedEvents).toEqual(['Bob']);
+    expect(alice.getSnapshot().messages.some((m) => m.kind === 'system' && m.text.includes('Bob joined'))).toBe(true);
+
+    // Reply / Quote E2EE roundtrip
+    const origMsg = bob.getSnapshot().messages.find((m) => m.text === 'Çok gizli mesaj 12345')!;
+    await bob.sendText('Alintili yanit!', 0, {
+      id: origMsg.id,
+      senderName: origMsg.senderName,
+      excerpt: origMsg.text,
+    });
+    await waitFor(() =>
+      alice.getSnapshot().messages.some(
+        (m) => m.text === 'Alintili yanit!' && m.replyTo?.id === origMsg.id && m.replyTo.senderName === 'Alice'
+      )
     );
 
     // Wire events must never contain plaintext
@@ -196,7 +216,7 @@ describe('RoomEngine End-to-End Integration (Mock Ephemeral Relay)', () => {
     // Synchronous pre-signed leave (simulating browser Back / pagehide / tab close)
     alice.sendLeaveSync();
     await waitFor(() =>
-      bob.getSnapshot().messages.some((m) => m.kind === 'system' && m.text.includes('Alice'))
+      bob.getSnapshot().messages.some((m) => m.kind === 'system' && m.text.includes('Alice left'))
     );
     expect(bob.getSnapshot().peers.some((p) => p.name === 'Alice')).toBe(false);
 

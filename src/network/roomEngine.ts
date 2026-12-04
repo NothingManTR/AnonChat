@@ -9,7 +9,9 @@ import {
   PUBLIC_ROOM_FIXED_TTL,
   parseWireMessage,
   resolveEffectiveTtl,
+  sanitizeExcerpt,
   sanitizeNickname,
+  type ReplyPreview,
   type RoomMode,
   type TtlOption,
   type VoiceSignalWireMessage,
@@ -35,6 +37,7 @@ export interface ChatMessage {
   senderName: string;
   isSelf: boolean;
   text: string;
+  replyTo?: ReplyPreview;
   attachment?: AttachmentData;
   ts: number;
   ttl: TtlOption;
@@ -92,6 +95,8 @@ export interface RoomEngineConfig {
   peerTimeoutMs?: number;
   ttlSweepIntervalMs?: number;
   onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
+  onPeerJoined?: (peerName: string, pubkey: string) => void;
+  formatJoinNotice?: (senderName: string) => string;
   formatLeaveNotice?: (isRandom: boolean, senderName: string) => string;
 }
 
@@ -127,12 +132,15 @@ export class RoomEngine {
   private readonly chunkDelayMs: number;
   private readonly peerTimeoutMs: number;
   private readonly onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
+  private readonly onPeerJoined?: (peerName: string, pubkey: string) => void;
+  private readonly formatJoinNotice: (senderName: string) => string;
   private readonly formatLeaveNotice: (isRandom: boolean, senderName: string) => string;
 
   private readonly reassembler = new FileReassembler();
   private readonly incomingLimiter = new IncomingRateLimiter(10_000, 8);
   private readonly messages: ChatMessage[] = [];
   private readonly seenMessageIds = new Set<string>();
+  private readonly seenEverPeers = new Set<string>();
   private readonly peers = new Map<string, PeerInfo>();
   private readonly voicePeers = new Map<string, VoicePeerSummary>();
   private readonly typingPeers = new Map<string, { name: string; until: number }>();
@@ -162,6 +170,8 @@ export class RoomEngine {
     this.chunkDelayMs = config.chunkDelayMs ?? 60;
     this.peerTimeoutMs = config.peerTimeoutMs ?? 40_000;
     this.onHandshakeAck = config.onHandshakeAck;
+    this.onPeerJoined = config.onPeerJoined;
+    this.formatJoinNotice = config.formatJoinNotice ?? ((name) => `${name} joined the room.`);
     this.formatLeaveNotice =
       config.formatLeaveNotice ??
       ((isRandom, name) =>
@@ -412,12 +422,19 @@ export class RoomEngine {
     await this.transport.publish(kind, tags, encrypted);
   }
 
-  async sendText(rawText: string, ttl: TtlOption = 0): Promise<void> {
+  async sendText(rawText: string, ttl: TtlOption = 0, replyTo?: ReplyPreview): Promise<void> {
     const text = rawText.trim();
     if (!text || this.destroyed) return;
     const now = Date.now();
     const id = randomId(12);
     const effectiveTtl = resolveEffectiveTtl(this.mode, ttl);
+    const cleanReply: ReplyPreview | undefined = replyTo
+      ? {
+          id: replyTo.id,
+          senderName: sanitizeNickname(replyTo.senderName),
+          excerpt: sanitizeExcerpt(replyTo.excerpt),
+        }
+      : undefined;
 
     this.pushMessage({
       id,
@@ -426,6 +443,7 @@ export class RoomEngine {
       senderName: this.nickname,
       isSelf: true,
       text,
+      replyTo: cleanReply,
       ts: now,
       ttl: effectiveTtl,
       expiresAt: effectiveTtl > 0 ? now + effectiveTtl * 1000 : null,
@@ -437,6 +455,7 @@ export class RoomEngine {
       text,
       senderName: this.nickname,
       ttl: effectiveTtl,
+      replyTo: cleanReply,
       ts: now,
     });
   }
@@ -560,6 +579,8 @@ export class RoomEngine {
     switch (msg.type) {
       case 'presence': {
         const existed = this.peers.has(ev.pubkey);
+        const isFirstEver = !this.seenEverPeers.has(ev.pubkey);
+        this.seenEverPeers.add(ev.pubkey);
         this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
         if (!existed) {
           // Reply with our own presence (and voice state if active) so newly joined peer immediately sees us
@@ -573,6 +594,10 @@ export class RoomEngine {
               ts: now,
             });
           }
+        }
+        if (isFirstEver && this.mode === 'private') {
+          this.addSystemNotice(this.formatJoinNotice(msg.senderName));
+          this.onPeerJoined?.(msg.senderName, ev.pubkey);
         }
         this.emit();
         break;
@@ -636,6 +661,7 @@ export class RoomEngine {
           senderName: msg.senderName,
           isSelf: false,
           text: msg.text,
+          replyTo: msg.replyTo,
           ts: msgTs,
           ttl: effectiveTtl,
           expiresAt,
@@ -827,6 +853,7 @@ export class RoomEngine {
     }
     this.messages.length = 0;
     this.seenMessageIds.clear();
+    this.seenEverPeers.clear();
     this.peers.clear();
     this.voicePeers.clear();
     this.typingPeers.clear();

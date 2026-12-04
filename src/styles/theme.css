@@ -970,6 +970,184 @@ textarea {
   font-weight: 500;
 }
 
+.msg-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-subtle);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.msg-reply-btn:hover {
+  opacity: 1;
+  color: var(--ink);
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.msg-row.msg-highlight .msg-bubble {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.reply-quote {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  margin-bottom: 7px;
+  border: none;
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 4px 4px 0;
+  background: rgba(9, 9, 11, 0.45);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.reply-quote:hover {
+  border-left-color: var(--ink);
+  background: rgba(9, 9, 11, 0.7);
+}
+
+.reply-quote-author {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.reply-quote-text {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 360px;
+}
+
+.reply-compose-bar {
+  margin: 0 16px 8px;
+  padding: 7px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ink-muted);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.reply-compose-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.reply-compose-text strong {
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.reply-compose-text span {
+  color: var(--ink-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Safe Markdown Rendering */
+.md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.md-paragraph {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.md-inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.md-quote {
+  margin: 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.md-code-block {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: 10.5px;
+  color: var(--ink-subtle);
+}
+
+.md-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.md-copy-btn:hover {
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.md-code-pre {
+  margin: 0;
+  padding: 9px 11px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.md-code-pre code {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+
 .msg-bubble {
   padding: 9px 12px;
   border-radius: var(--radius-lg);

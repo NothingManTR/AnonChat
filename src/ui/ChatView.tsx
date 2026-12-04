@@ -9,6 +9,8 @@ import {
   MAX_MESSAGE_LENGTH,
   PUBLIC_ROOM_FIXED_TTL,
   TTL_OPTIONS,
+  sanitizeExcerpt,
+  type ReplyPreview,
   type TtlOption,
 } from '../protocol/types';
 import {
@@ -21,6 +23,7 @@ import {
   IconMicOff,
   IconPaperclip,
   IconPhoneOff,
+  IconReply,
   IconSend,
   IconShield,
   IconShuffle,
@@ -28,7 +31,9 @@ import {
   IconUsers,
   IconVolume,
   IconVolumeOff,
+  IconX,
 } from './Icons';
+import { MarkdownBody } from './MarkdownBody';
 
 interface ChatViewProps {
   locale: Locale;
@@ -37,7 +42,7 @@ interface ChatViewProps {
   voice: VoiceSnapshot;
   connectedRelayCount: number;
   totalRelayCount: number;
-  onSendText: (text: string, ttl: TtlOption) => Promise<void>;
+  onSendText: (text: string, ttl: TtlOption, replyTo?: ReplyPreview) => Promise<void>;
   onSendFile: (file: File, ttl: TtlOption) => Promise<void>;
   onTyping: (isTyping: boolean) => void;
   onJoinVoice: () => Promise<void>;
@@ -94,9 +99,12 @@ export function ChatView(props: ChatViewProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [spamNotice, setSpamNotice] = useState<{ reason: SpamReason; until: number } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<ReplyPreview | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const spamGuardRef = useRef<SpamGuard>(new SpamGuard());
 
   useEffect(() => {
@@ -105,6 +113,7 @@ export function ChatView(props: ChatViewProps) {
     setSpamNotice(null);
     setVoiceConfirmOpen(false);
     setPendingNonImageFile(null);
+    setReplyTarget(null);
   }, [snapshot.mode, snapshot.roomTagShort]);
 
   useEffect(() => {
@@ -138,9 +147,32 @@ export function ChatView(props: ChatViewProps) {
       return;
     }
 
+    const activeReply = replyTarget ?? undefined;
     setText('');
+    setReplyTarget(null);
     props.onTyping(false);
-    await props.onSendText(trimmed, ttl);
+    await props.onSendText(trimmed, ttl, activeReply);
+  };
+
+  const handleSelectReply = (msg: ChatMessage) => {
+    const excerptSource = msg.kind === 'file' && msg.attachment ? msg.attachment.name : msg.text;
+    setReplyTarget({
+      id: msg.id,
+      senderName: msg.senderName,
+      excerpt: sanitizeExcerpt(excerptSource) || '…',
+    });
+    textareaRef.current?.focus();
+  };
+
+  const scrollToMessage = (msgId: string) => {
+    const el = listRef.current?.querySelector(`[data-msg-id="${CSS.escape(msgId)}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedMsgId(msgId);
+      setTimeout(() => {
+        setHighlightedMsgId((cur) => (cur === msgId ? null : cur));
+      }, 1500);
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -224,14 +256,40 @@ export function ChatView(props: ChatViewProps) {
     const pct = remainingMs !== null ? Math.max(0, Math.min(100, (remainingMs / totalMs) * 100)) : 0;
 
     return (
-      <div key={msg.id} class={`msg-row ${msg.isSelf ? 'self' : 'other'}`}>
+      <div
+        key={msg.id}
+        data-msg-id={msg.id}
+        class={`msg-row ${msg.isSelf ? 'self' : 'other'} ${highlightedMsgId === msg.id ? 'msg-highlight' : ''}`}
+      >
         <div class="msg-meta">
           <strong>{msg.isSelf ? `${msg.senderName} (${t.youSuffix})` : msg.senderName}</strong>
           <span class="mono">{formatTime(msg.ts, locale)}</span>
+          <button
+            type="button"
+            class="msg-reply-btn"
+            onClick={() => handleSelectReply(msg)}
+            title={t.replyBtn}
+          >
+            <IconReply size={11} />
+            {t.replyBtn}
+          </button>
         </div>
 
         <div class="msg-bubble">
-          {msg.kind === 'text' && <div>{msg.text}</div>}
+          {msg.replyTo && (
+            <button
+              type="button"
+              class="reply-quote"
+              onClick={() => scrollToMessage(msg.replyTo!.id)}
+            >
+              <span class="reply-quote-author">{msg.replyTo.senderName}</span>
+              <span class="reply-quote-text">{msg.replyTo.excerpt}</span>
+            </button>
+          )}
+
+          {msg.kind === 'text' && (
+            <MarkdownBody text={msg.text} copyLabel={t.copyCode} copiedLabel={t.copiedCode} />
+          )}
 
           {msg.kind === 'file' && msg.attachment && (
             <div>
@@ -580,6 +638,23 @@ export function ChatView(props: ChatViewProps) {
         </div>
       )}
 
+      {replyTarget && (
+        <div class="reply-compose-bar">
+          <div class="reply-compose-text">
+            <strong>{t.replyingTo(replyTarget.senderName)}</strong>
+            <span>{replyTarget.excerpt}</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost btn-icon"
+            onClick={() => setReplyTarget(null)}
+            aria-label={t.cancel}
+          >
+            <IconX size={13} />
+          </button>
+        </div>
+      )}
+
       <form class="composer" onSubmit={handleSubmit}>
         <div class="composer-toolbar">
           <div class="row">
@@ -642,6 +717,7 @@ export function ChatView(props: ChatViewProps) {
 
         <div class="composer-input-row">
           <textarea
+            ref={textareaRef}
             class="composer-textarea"
             rows={1}
             maxLength={MAX_MESSAGE_LENGTH}

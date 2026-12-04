@@ -23,12 +23,19 @@ export function resolveEffectiveTtl(mode: RoomMode, requested: TtlOption): TtlOp
   return requested;
 }
 
+export interface ReplyPreview {
+  id: string;
+  senderName: string;
+  excerpt: string;
+}
+
 export interface ChatWireMessage {
   type: 'chat';
   id: string;
   text: string;
   senderName: string;
   ttl: TtlOption;
+  replyTo?: ReplyPreview;
   ts: number;
 }
 
@@ -172,6 +179,10 @@ export function sanitizeFileName(raw: string): string {
   return base || 'dosya.bin';
 }
 
+export function sanitizeExcerpt(raw: string): string {
+  return raw.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
 export function parseWireMessage(raw: unknown): WireMessage | null {
   if (!isRecord(raw) || typeof raw.type !== 'string' || !isFiniteTimestamp(raw.ts)) {
     return null;
@@ -187,12 +198,29 @@ export function parseWireMessage(raw: unknown): WireMessage | null {
       ) {
         return null;
       }
+      let replyTo: ReplyPreview | undefined;
+      if (raw.replyTo !== undefined) {
+        if (
+          !isRecord(raw.replyTo) ||
+          !isNonEmptyString(raw.replyTo.id, 64) ||
+          !isNonEmptyString(raw.replyTo.senderName, MAX_NICKNAME_LENGTH) ||
+          !isNonEmptyString(raw.replyTo.excerpt, 160)
+        ) {
+          return null;
+        }
+        replyTo = {
+          id: raw.replyTo.id,
+          senderName: sanitizeNickname(raw.replyTo.senderName),
+          excerpt: sanitizeExcerpt(raw.replyTo.excerpt),
+        };
+      }
       return {
         type: 'chat',
         id: raw.id,
         text: raw.text,
         senderName: sanitizeNickname(raw.senderName),
         ttl: raw.ttl,
+        replyTo,
         ts: raw.ts,
       };
     }
