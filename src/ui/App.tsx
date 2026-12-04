@@ -32,6 +32,7 @@ import {
   IconEyeOff,
   IconFlame,
   IconLock,
+  IconMore,
   IconRadio,
   IconShield,
 } from './Icons';
@@ -109,6 +110,7 @@ export function App() {
   const [autoVeil, setAutoVeil] = useState(false);
   const [isVeiled, setIsVeiled] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; danger: boolean } | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -587,7 +589,10 @@ export function App() {
                   connectedRelays > 0 ? 'dot-green' : view === 'landing' ? 'dot-amber' : 'dot-red'
                 }`}
               />
-              {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
+              <span>
+                {connectedRelays}/{relayStatuses.length}
+              </span>
+              <span class="hide-mobile">{t.relaysLabel}</span>
             </button>
           </div>
 
@@ -611,7 +616,7 @@ export function App() {
 
             <button
               type="button"
-              class={`btn btn-sm ${soundMuted ? '' : 'btn-ghost'}`}
+              class={`btn btn-sm hide-mobile ${soundMuted ? '' : 'btn-ghost'}`}
               onClick={() => {
                 soundRef.current?.unlock();
                 const muted = soundRef.current?.toggleMute() ?? !soundMuted;
@@ -626,7 +631,7 @@ export function App() {
 
             <button
               type="button"
-              class={`btn btn-sm ${autoVeil ? '' : 'btn-ghost'}`}
+              class={`btn btn-sm hide-mobile ${autoVeil ? '' : 'btn-ghost'}`}
               onClick={() => {
                 const next = !autoVeil;
                 setAutoVeil(next);
@@ -640,7 +645,7 @@ export function App() {
 
             <button
               type="button"
-              class="btn btn-sm btn-ghost"
+              class="btn btn-sm btn-ghost hide-mobile"
               onClick={() => setModal('security')}
               title={t.securityBtnTitle}
             >
@@ -650,15 +655,73 @@ export function App() {
 
             <button
               type="button"
+              class="btn btn-sm btn-ghost btn-icon show-mobile-only"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Menu"
+            >
+              <IconMore size={16} />
+            </button>
+
+            <button
+              type="button"
               class="btn btn-sm btn-danger"
               onClick={handlePanicBurn}
               title={t.burnTitle}
             >
               <IconFlame size={13} />
-              {t.burnBtn}
+              <span class="hide-xs">{t.burnBtn}</span>
             </button>
           </div>
         </header>
+
+        {mobileMenuOpen && (
+          <div class="mobile-menu-bar show-mobile-only" onClick={() => setMobileMenuOpen(false)}>
+            <button
+              type="button"
+              class={`btn btn-sm ${soundMuted ? '' : 'btn-ghost'}`}
+              onClick={() => {
+                soundRef.current?.unlock();
+                const muted = soundRef.current?.toggleMute() ?? !soundMuted;
+                setSoundMuted(muted);
+                showToast(muted ? t.soundOffToast : t.soundOnToast);
+              }}
+            >
+              {soundMuted ? <IconBellOff size={13} /> : <IconBell size={13} />}
+              {soundMuted ? t.soundOff : t.soundOn}
+            </button>
+
+            <button
+              type="button"
+              class={`btn btn-sm ${autoVeil ? '' : 'btn-ghost'}`}
+              onClick={() => {
+                const next = !autoVeil;
+                setAutoVeil(next);
+                showToast(next ? t.veilEnabledToast : t.veilDisabledToast);
+              }}
+            >
+              {autoVeil ? <IconEyeOff size={13} /> : <IconEye size={13} />}
+              {autoVeil ? t.veilOn : t.veilOff}
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              onClick={() => setModal('security')}
+            >
+              <IconShield size={13} />
+              {t.securityBtn}
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              onClick={() => setModal('relays')}
+            >
+              <span class={`dot ${connectedRelays > 0 ? 'dot-green' : 'dot-amber'}`} />
+              {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
+            </button>
+          </div>
+        )}
 
         {view === 'landing' && (
           <LandingView

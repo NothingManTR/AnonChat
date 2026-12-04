@@ -276,3 +276,13 @@ export function IconBellOff({ size = 14 }: IconProps) {
     </svg>
   );
 }
+
+export function IconMore({ size = 15 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

@@ -92,6 +92,7 @@ export function ChatView(props: ChatViewProps) {
   const [ttl, setTtl] = useState<TtlOption>(() => (isPublic ? PUBLIC_ROOM_FIXED_TTL : 0));
   const [voiceBarOpen, setVoiceBarOpen] = useState(false);
   const [voiceConfirmOpen, setVoiceConfirmOpen] = useState(false);
+  const [publicBannerDismissed, setPublicBannerDismissed] = useState(false);
   const [typingEnabled, setTypingEnabled] = useState(false);
   const [pendingNonImageFile, setPendingNonImageFile] = useState<File | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -112,6 +113,7 @@ export function ChatView(props: ChatViewProps) {
     spamGuardRef.current.reset();
     setSpamNotice(null);
     setVoiceConfirmOpen(false);
+    setPublicBannerDismissed(false);
     setPendingNonImageFile(null);
     setReplyTarget(null);
   }, [snapshot.mode, snapshot.roomTagShort]);
@@ -353,20 +355,29 @@ export function ChatView(props: ChatViewProps) {
     <section class="chat-layout">
       <header class="chat-header">
         <div class="chat-header-left">
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost btn-icon show-mobile-only"
+            onClick={props.onLeave}
+            aria-label={t.leaveBtn}
+          >
+            <IconArrowLeft size={15} />
+          </button>
+
           {snapshot.mode === 'private' && (
-            <span class="tag tag-live">
+            <span class="tag tag-live hide-mobile">
               <IconLock size={11} />
               {t.modePrivatePill}
             </span>
           )}
           {snapshot.mode === 'random' && (
-            <span class="tag">
+            <span class="tag hide-mobile">
               <IconShuffle size={11} />
               {t.modeRandomPill}
             </span>
           )}
           {snapshot.mode === 'public' && (
-            <span class="tag tag-amber">
+            <span class="tag tag-amber hide-mobile">
               <IconGlobe size={11} />
               {t.modePublicPill}
             </span>
@@ -381,7 +392,7 @@ export function ChatView(props: ChatViewProps) {
 
           <button type="button" class="sas-chip" onClick={props.onOpenSas} title={t.sasTooltip}>
             <IconShield size={12} />
-            <span>{snapshot.sasHex}</span>
+            <span class="hide-mobile">{snapshot.sasHex}</span>
           </button>
         </div>
 
@@ -393,37 +404,60 @@ export function ChatView(props: ChatViewProps) {
             title={t.voiceBtnTitle}
           >
             <IconMic size={13} />
-            {voice.joined
-              ? t.voiceBtnCount(voice.participants.length)
-              : snapshot.voicePeers.length > 0
-                ? t.voiceBtnCount(snapshot.voicePeers.length)
-                : t.voiceBtn}
+            <span class="hide-mobile">
+              {voice.joined
+                ? t.voiceBtnCount(voice.participants.length)
+                : snapshot.voicePeers.length > 0
+                  ? t.voiceBtnCount(snapshot.voicePeers.length)
+                  : t.voiceBtn}
+            </span>
+            {(voice.joined || snapshot.voicePeers.length > 0) && (
+              <span class="show-mobile-only mono">
+                {voice.joined ? voice.participants.length : snapshot.voicePeers.length}
+              </span>
+            )}
           </button>
 
           {props.onOpenInvite && (
-            <button type="button" class="btn btn-sm btn-primary" onClick={props.onOpenInvite}>
+            <button
+              type="button"
+              class="btn btn-sm btn-primary"
+              onClick={props.onOpenInvite}
+              title={t.inviteQrBtn}
+            >
               <IconLink size={13} />
-              {t.inviteQrBtn}
+              <span class="hide-mobile">{t.inviteQrBtn}</span>
             </button>
           )}
 
           {props.onNextRandomMatch && (
             <button type="button" class="btn btn-sm btn-primary" onClick={props.onNextRandomMatch}>
               <IconSkip size={13} />
-              {t.nextMatchBtn}
+              <span class="hide-xs">{t.nextMatchBtn}</span>
             </button>
           )}
 
-          <button type="button" class="btn btn-sm btn-ghost" onClick={props.onLeave}>
+          <button type="button" class="btn btn-sm btn-ghost hide-mobile" onClick={props.onLeave}>
             <IconArrowLeft size={13} />
             {t.leaveBtn}
           </button>
         </div>
       </header>
 
-      {snapshot.mode === 'public' && (
-        <div class="notice-strip">
-          <strong>{t.publicBannerStrong}:</strong> {t.publicBannerBody}
+      {snapshot.mode === 'public' && !publicBannerDismissed && (
+        <div class="notice-strip notice-strip-row">
+          <span>
+            <strong>{t.publicBannerStrong}:</strong> {t.publicBannerBody}
+          </span>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost btn-icon"
+            style={{ width: '24px', height: '24px' }}
+            onClick={() => setPublicBannerDismissed(true)}
+            aria-label={t.cancel}
+          >
+            <IconX size={12} />
+          </button>
         </div>
       )}
 
@@ -712,7 +746,9 @@ export function ChatView(props: ChatViewProps) {
             )}
           </div>
 
-          <span style={{ fontSize: '11.5px', color: 'var(--ink-subtle)' }}>{t.composerHint}</span>
+          <span class="composer-hint hide-mobile" style={{ fontSize: '11.5px', color: 'var(--ink-subtle)' }}>
+            {t.composerHint}
+          </span>
         </div>
 
         <div class="composer-input-row">
@@ -735,12 +771,14 @@ export function ChatView(props: ChatViewProps) {
           />
           <button
             type="submit"
-            class="btn btn-primary"
-            style={{ height: '40px', padding: '0 16px' }}
+            class="btn btn-primary composer-send-btn"
             disabled={!text.trim() || spamCooldownActive}
+            aria-label={t.sendBtn}
           >
             <IconSend size={14} />
-            {spamCooldownActive ? t.spamWaitBtn(spamRemainingSec) : t.sendBtn}
+            <span class="hide-mobile">
+              {spamCooldownActive ? t.spamWaitBtn(spamRemainingSec) : t.sendBtn}
+            </span>
           </button>
         </div>
       </form>
