@@ -158,9 +158,11 @@ export class RoomEngine {
 
   private unsubscribeRelay: (() => void) | null = null;
   private unsubscribePublicHistory: (() => void) | null = null;
+  private removeVisibilityListener: (() => void) | null = null;
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
   private voiceHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly startedAt = Date.now();
   private lastTypingSentAt = 0;
   private peerLeft = false;
   private destroyed = false;
@@ -172,7 +174,7 @@ export class RoomEngine {
     this.label = config.label;
     this.nickname = sanitizeNickname(config.nickname);
     this.chunkDelayMs = config.chunkDelayMs ?? 60;
-    this.peerTimeoutMs = config.peerTimeoutMs ?? 35_000;
+    this.peerTimeoutMs = config.peerTimeoutMs ?? 22_000;
     this.voicePeerTimeoutMs = config.voicePeerTimeoutMs ?? 15_000;
     this.onHandshakeAck = config.onHandshakeAck;
     this.onPeerJoined = config.onPeerJoined;
@@ -182,7 +184,7 @@ export class RoomEngine {
       ((isRandom, name) =>
         isRandom ? `${name} left the chat. You can match with someone new.` : `${name} left the room.`);
 
-    const presenceIntervalMs = config.presenceIntervalMs ?? 12_000;
+    const presenceIntervalMs = config.presenceIntervalMs ?? 8_000;
     const voiceHeartbeatIntervalMs = config.voiceHeartbeatIntervalMs ?? 6_000;
     const ttlSweepIntervalMs = config.ttlSweepIntervalMs ?? 1000;
 
@@ -259,6 +261,33 @@ export class RoomEngine {
       if (this.destroyed) return;
       this.sweepTimers();
     }, ttlSweepIntervalMs);
+
+    // When returning to a mobile/background tab, immediately resync presence so counts converge fast
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVisibilityChange = () => {
+        if (this.destroyed || document.visibilityState !== 'visible') return;
+        this.sweepTimers();
+        void this.sendWire({
+          type: 'presence',
+          senderName: this.nickname,
+          inVoice: this.localVoiceActive,
+          ts: Date.now(),
+        });
+        if (this.localVoiceActive) {
+          void this.sendWire({
+            type: 'voice_state',
+            active: true,
+            muted: this.localVoiceMuted,
+            senderName: this.nickname,
+            ts: Date.now(),
+          });
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      this.removeVisibilityListener = () => {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      };
+    }
   }
 
   get selfPubkey(): string {
@@ -688,8 +717,12 @@ export class RoomEngine {
         if (isLiveEvent && !this.incomingLimiter.allow(ev.pubkey, now)) {
           return;
         }
-        if (!isPublicHistoryEvent || now - eventMs < this.peerTimeoutMs) {
-          this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: eventMs });
+        // Never let replayed 5-min public history events (kind 1421) insert departed/refreshed
+        // tabs into the live peer list; ephemeral presence (kind 21421) is the source of truth.
+        if (!isPublicHistoryEvent) {
+          this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        } else if (this.peers.has(ev.pubkey) && eventMs >= this.startedAt) {
+          this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
         }
         this.typingPeers.delete(ev.pubkey);
         this.pushMessage({
@@ -887,6 +920,10 @@ export class RoomEngine {
     if (this.unsubscribePublicHistory) {
       this.unsubscribePublicHistory();
       this.unsubscribePublicHistory = null;
+    }
+    if (this.removeVisibilityListener) {
+      this.removeVisibilityListener();
+      this.removeVisibilityListener = null;
     }
 
     for (const m of this.messages) {

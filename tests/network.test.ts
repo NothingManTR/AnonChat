@@ -372,6 +372,9 @@ describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => 
       aliceRejoined.getSnapshot().messages.some((m) => m.text === 'Genel oda gecici mesaji')
     );
     expect(aliceRejoined.getSnapshot().messages.map((m) => m.text)).toContain('Kisa sure denemesi');
+    // Replayed public history from departed old Alice must NEVER resurrect old Alice as a live peer
+    await waitFor(() => aliceRejoined.getSnapshot().peers.some((p) => p.name === 'Bob'));
+    expect(aliceRejoined.getSnapshot().peers.map((p) => p.name)).toEqual(['Bob']);
 
     aliceRejoined.destroy();
     bob.destroy();
