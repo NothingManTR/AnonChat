@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Sıfır veri saklayan, uçtan uca şifreli (AES-256-GCM), sunucusuz ve GitHub Pages uyumlu anonim sohbet platformu.",
+  "description": "Zero-data, RAM-only, end-to-end encrypted (AES-256-GCM) anonymous chat platform running on GitHub Pages.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

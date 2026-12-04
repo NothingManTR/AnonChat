@@ -28,6 +28,19 @@ class MockRelayHub {
   subscribe(filter: NostrFilter, onEvent: (ev: SignedNostrEvent) => void): () => void {
     const sub: MockSub = { filter, onEvent };
     this.subs.add(sub);
+
+    // Replay stored regular (non-ephemeral) events matching filter.since (mimics NIP-01 + NIP-40)
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const ev of this.publishedEvents) {
+      const isEphemeral = ev.kind >= 20000 && ev.kind < 30000;
+      if (isEphemeral) continue;
+      const expTag = ev.tags.find((t) => t[0] === 'expiration')?.[1];
+      if (expTag && Number(expTag) <= nowSec) continue;
+      if (this.matches(ev, filter)) {
+        queueMicrotask(() => onEvent(ev));
+      }
+    }
+
     return () => this.subs.delete(sub);
   }
 
@@ -44,6 +57,7 @@ class MockRelayHub {
 
   private matches(ev: SignedNostrEvent, filter: NostrFilter): boolean {
     if (filter.kinds && !filter.kinds.includes(ev.kind)) return false;
+    if (filter.since !== undefined && ev.created_at < filter.since) return false;
     if (filter['#t']) {
       const tTags = ev.tags.filter((t) => t[0] === 't').map((t) => t[1]);
       if (!filter['#t'].some((wanted) => tTags.includes(wanted))) return false;
@@ -310,7 +324,23 @@ describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => 
     bob.sweepTimers(bobMsg.expiresAt! + 1);
     expect(bob.getSnapshot().messages.some((m) => m.id === bobMsg.id)).toBe(false);
 
+    // Leaving and re-entering the public room within 5 minutes restores unexpired messages!
     alice.destroy();
+    const aliceRejoined = new RoomEngine({
+      transport: new MockRelayClient(hub),
+      material: matA,
+      mode: 'public',
+      label: '#genel',
+      nickname: 'Alice',
+      presenceIntervalMs: 60_000,
+      ttlSweepIntervalMs: 60_000,
+    });
+    await waitFor(() =>
+      aliceRejoined.getSnapshot().messages.some((m) => m.text === 'Genel oda gecici mesaji')
+    );
+    expect(aliceRejoined.getSnapshot().messages.map((m) => m.text)).toContain('Kisa sure denemesi');
+
+    aliceRejoined.destroy();
     bob.destroy();
   });
 

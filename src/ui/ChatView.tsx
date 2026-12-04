@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Locale, Translations } from '../i18n/translations';
 import type { ChatMessage, RoomSnapshot } from '../network/roomEngine';
 import type { VoiceSnapshot } from '../network/voiceEngine';
 import { prepareOutgoingFile } from '../protocol/media';
@@ -11,6 +12,8 @@ import {
 } from '../protocol/types';
 
 interface ChatViewProps {
+  locale: Locale;
+  t: Translations;
   snapshot: RoomSnapshot;
   voice: VoiceSnapshot;
   connectedRelayCount: number;
@@ -29,9 +32,13 @@ interface ChatViewProps {
   onToast: (message: string, isDanger?: boolean) => void;
 }
 
-function formatTime(ts: number): string {
+function formatTime(ts: number, locale: Locale): string {
   const d = new Date(ts);
-  return d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString(locale === 'tr' ? 'tr-TR' : 'en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 function formatBytes(size: number): string {
@@ -39,16 +46,16 @@ function formatBytes(size: number): string {
   return `${(size / 1024).toFixed(1)} KB`;
 }
 
-function ttlLabel(ttl: TtlOption): string {
-  if (ttl === 0) return 'Süre: Oturum';
-  if (ttl === 30) return '⏱ 30 sn';
-  if (ttl === 120) return '⏱ 2 dk';
-  if (ttl === 300) return '⏱ 5 dk';
-  return '⏱ 10 dk';
+function ttlLabel(ttl: TtlOption, t: Translations): string {
+  if (ttl === 0) return t.ttlSession;
+  if (ttl === 30) return t.ttl30s;
+  if (ttl === 120) return t.ttl2m;
+  if (ttl === 300) return t.ttl5m;
+  return t.ttl10m;
 }
 
 export function ChatView(props: ChatViewProps) {
-  const { snapshot, voice } = props;
+  const { snapshot, voice, t, locale } = props;
   const isPublic = snapshot.mode === 'public';
   const [text, setText] = useState('');
   const [ttl, setTtl] = useState<TtlOption>(() => (isPublic ? PUBLIC_ROOM_FIXED_TTL : 0));
@@ -61,18 +68,15 @@ export function ChatView(props: ChatViewProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Sync default TTL when switching room mode
   useEffect(() => {
     setTtl(snapshot.mode === 'public' ? PUBLIC_ROOM_FIXED_TTL : 0);
   }, [snapshot.mode]);
 
-  // Tick every second to smoothly update TTL countdowns
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
-  // Auto-scroll to bottom on new messages
   useEffect(() => {
     const el = listRef.current;
     if (el) {
@@ -100,13 +104,12 @@ export function ChatView(props: ChatViewProps) {
     if (!file) return;
     setIsSendingFile(true);
     try {
-      // Quick pre-validation before handing off
       if (!file.type.startsWith('image/') && file.size > MAX_FILE_BYTES) {
-        throw new Error(`Dosya boyutu ${Math.round(MAX_FILE_BYTES / 1024)} KB sınırını aşıyor.`);
+        throw new Error(t.fileLimitError(Math.round(MAX_FILE_BYTES / 1024)));
       }
       await props.onSendFile(file, ttl);
     } catch (err) {
-      props.onToast(err instanceof Error ? err.message : 'Dosya gönderilemedi', true);
+      props.onToast(err instanceof Error ? err.message : t.fileSendError, true);
     } finally {
       setIsSendingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -155,8 +158,8 @@ export function ChatView(props: ChatViewProps) {
     return (
       <div key={msg.id} class={`msg-row ${msg.isSelf ? 'self' : 'other'}`}>
         <div class="msg-meta">
-          <strong>{msg.isSelf ? `${msg.senderName} (Sen)` : msg.senderName}</strong>
-          <span>{formatTime(msg.ts)}</span>
+          <strong>{msg.isSelf ? `${msg.senderName} ${t.youSuffix}` : msg.senderName}</strong>
+          <span>{formatTime(msg.ts, locale)}</span>
         </div>
 
         <div class="msg-bubble">
@@ -189,7 +192,7 @@ export function ChatView(props: ChatViewProps) {
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>
                     {formatBytes(msg.attachment.size)}
-                    {msg.attachment.exifStripped ? ' · EXIF temizlendi' : ' · RAM içi E2EE'}
+                    {msg.attachment.exifStripped ? t.exifStrippedBadge : t.ramE2eeBadge}
                   </div>
                 </div>
                 {msg.attachment.objectUrl && (
@@ -198,7 +201,7 @@ export function ChatView(props: ChatViewProps) {
                     href={msg.attachment.objectUrl}
                     download={msg.attachment.name}
                   >
-                    İndir
+                    {t.downloadBtn}
                   </a>
                 )}
               </div>
@@ -207,7 +210,9 @@ export function ChatView(props: ChatViewProps) {
 
           {remainingMs !== null && (
             <div class="ttl-bar-wrap">
-              <span>🔥 {Math.ceil(remainingMs / 1000)} sn</span>
+              <span>
+                🔥 {Math.ceil(remainingMs / 1000)} {t.secondsShort}
+              </span>
               <div class="ttl-track">
                 <div class="ttl-fill" style={{ width: `${pct}%` }} />
               </div>
@@ -222,23 +227,18 @@ export function ChatView(props: ChatViewProps) {
     <section class="chat-layout">
       <header class="chat-header">
         <div class="chat-header-left">
-          {snapshot.mode === 'private' && <span class="pill pill-green">🔒 Özel E2EE</span>}
-          {snapshot.mode === 'random' && <span class="pill pill-blue">🎲 1-1 ECDH</span>}
-          {snapshot.mode === 'public' && <span class="pill pill-amber">🌐 Açık Oda</span>}
+          {snapshot.mode === 'private' && <span class="pill pill-green">{t.modePrivatePill}</span>}
+          {snapshot.mode === 'random' && <span class="pill pill-blue">{t.modeRandomPill}</span>}
+          {snapshot.mode === 'public' && <span class="pill pill-amber">{t.modePublicPill}</span>}
 
           <h2 class="chat-room-title">{snapshot.label}</h2>
 
-          <span class="pill" title="Aktif katılımcı sayısı (15 sn geçici nabız)">
+          <span class="pill" title={t.peopleTooltip}>
             <span class={`dot ${onlineCount > 1 ? 'dot-green' : 'dot-amber'}`} />
-            {onlineCount} kişi
+            {t.peopleCount(onlineCount)}
           </span>
 
-          <button
-            type="button"
-            class="sas-chip"
-            onClick={props.onOpenSas}
-            title="Güvenlik Kodu (SAS) doğrulamasını aç"
-          >
+          <button type="button" class="sas-chip" onClick={props.onOpenSas} title={t.sasTooltip}>
             {snapshot.sasDisplay}
           </button>
         </div>
@@ -248,38 +248,37 @@ export function ChatView(props: ChatViewProps) {
             type="button"
             class={`btn btn-sm ${voice.joined ? 'btn-primary' : snapshot.voicePeers.length > 0 ? 'btn-blue' : ''}`}
             onClick={() => setVoiceBarOpen((open) => !open)}
-            title="Geçici sesli sohbet (WebRTC Audio — kayıt yok)"
+            title={t.voiceBtnTitle}
           >
             {voice.joined
-              ? `🎙️ Sesli (${voice.participants.length})`
+              ? t.voiceBtnCount(voice.participants.length)
               : snapshot.voicePeers.length > 0
-                ? `🎙️ Sesli (${snapshot.voicePeers.length})`
-                : '🎙️ Sesli'}
+                ? t.voiceBtnCount(snapshot.voicePeers.length)
+                : t.voiceBtn}
           </button>
 
           {props.onOpenInvite && (
             <button type="button" class="btn btn-sm btn-primary" onClick={props.onOpenInvite}>
-              🔗 Davet &amp; QR
+              {t.inviteQrBtn}
             </button>
           )}
 
           {props.onNextRandomMatch && (
             <button type="button" class="btn btn-sm btn-blue" onClick={props.onNextRandomMatch}>
-              ⏭ Geç / Yeni Eşleşme
+              {t.nextMatchBtn}
             </button>
           )}
 
           <button type="button" class="btn btn-sm" onClick={props.onLeave}>
-            ← Çık
+            {t.leaveBtn}
           </button>
         </div>
       </header>
 
       {snapshot.mode === 'public' && (
         <div class="open-room-banner">
-          ⚠️ <strong>Açık Oda:</strong> Bu oda adını bilen herkes mesajları okuyabilir.{' '}
-          <strong>⏱️ Otomatik Geçmiş Temizliği:</strong> Genel odalardaki tüm mesajlar ve dosyalar
-          herkes için sabit <strong>5 dk</strong> sonunda bellekten otomatik silinir.
+          ⚠️ <strong>{t.publicBannerStrong}</strong> {t.publicBannerBody}{' '}
+          <strong>⏱️ {t.publicBannerExpiryStrong}</strong> {t.publicBannerExpiryBody}
         </div>
       )}
 
@@ -289,7 +288,7 @@ export function ChatView(props: ChatViewProps) {
             {voice.joined ? (
               <>
                 <div class="voice-participants">
-                  <span class="pill pill-green">🎙️ Sesli Sohbet Aktif</span>
+                  <span class="pill pill-green">{t.voiceActivePill}</span>
                   {voice.participants.map((p) => (
                     <span
                       key={p.pubkey}
@@ -304,7 +303,7 @@ export function ChatView(props: ChatViewProps) {
                               : 'dot-amber'
                         }`}
                       />
-                      {p.isSelf ? `${p.name} (Sen)` : p.name}
+                      {p.isSelf ? `${p.name} ${t.youSuffix}` : p.name}
                       {p.muted ? ' 🔇' : p.speaking ? ' 🔊' : ''}
                     </span>
                   ))}
@@ -315,28 +314,28 @@ export function ChatView(props: ChatViewProps) {
                     class={`btn btn-sm ${voice.muted ? 'btn-danger' : ''}`}
                     onClick={props.onToggleMute}
                   >
-                    {voice.muted ? '🔇 Mikrofon Kapalı' : '🎙️ Sustur'}
+                    {voice.muted ? t.voiceMutedBtn : t.voiceMuteBtn}
                   </button>
                   <button
                     type="button"
                     class={`btn btn-sm ${voice.deafened ? 'btn-danger' : ''}`}
                     onClick={props.onToggleDeafen}
                   >
-                    {voice.deafened ? '🔇 Ses Kapalı' : '🔊 Hoparlör'}
+                    {voice.deafened ? t.voiceDeafenedBtn : t.voiceDeafenBtn}
                   </button>
                   <button
                     type="button"
                     class="btn btn-sm btn-danger"
                     onClick={() => void props.onLeaveVoice()}
                   >
-                    📞 Ayrıl
+                    {t.voiceLeaveBtn}
                   </button>
                 </div>
               </>
             ) : (
               <>
                 <div class="voice-participants">
-                  <strong style={{ fontSize: '13px' }}>🎙️ Geçici Sesli Sohbet</strong>
+                  <strong style={{ fontSize: '13px' }}>{t.voiceIdleTitle}</strong>
                   {snapshot.voicePeers.length > 0 ? (
                     snapshot.voicePeers.map((vp) => (
                       <span key={vp.pubkey} class="voice-chip">
@@ -346,7 +345,7 @@ export function ChatView(props: ChatViewProps) {
                     ))
                   ) : (
                     <span style={{ fontSize: '12.5px', color: 'var(--text-1)' }}>
-                      Kayıtsız · DTLS-SRTP şifreli WebRTC ses kanalı
+                      {t.voiceIdleSub}
                     </span>
                   )}
                 </div>
@@ -356,16 +355,16 @@ export function ChatView(props: ChatViewProps) {
                   disabled={voice.joining}
                   onClick={() => void props.onJoinVoice()}
                 >
-                  {voice.joining ? '⏳ Mikrofon açılıyor...' : '🎙️ Sesliye Katıl'}
+                  {voice.joining ? t.voiceJoiningBtn : t.voiceJoinBtn}
                 </button>
               </>
             )}
           </div>
 
           <div class="voice-note">
-            ℹ️ Sesli sinyalleme odanın <strong>AES-256-GCM</strong> anahtarıyla şifrelenir ve kayıt
-            tutulmaz. WebRTC P2P doğası gereği yalnızca sesli aramaya katılan eşler ağ düzeyinde
-            birbirinin IP adresini görebilir (VPN önerilir).
+            {t.voiceNotePrefix}
+            <strong>AES-256-GCM</strong>
+            {t.voiceNoteSuffix}
           </div>
 
           {voice.error && (
@@ -375,9 +374,11 @@ export function ChatView(props: ChatViewProps) {
       )}
 
       {props.connectedRelayCount === 0 && (
-        <div class="open-room-banner" style={{ background: 'var(--danger-soft)', color: '#fecaca' }}>
-          📡 Relay bağlantısı kuruluyor (0/{props.totalRelayCount})... Mesajların iletilmesi için
-          en az 1 relay&apos;in bağlanması bekleniyor.
+        <div
+          class="open-room-banner"
+          style={{ background: 'var(--danger-soft)', color: '#fecaca' }}
+        >
+          {t.noRelayBanner(props.totalRelayCount)}
         </div>
       )}
 
@@ -396,13 +397,13 @@ export function ChatView(props: ChatViewProps) {
             <div style={{ fontSize: '28px', marginBottom: '8px' }}>
               {snapshot.mode === 'private' ? '🔐' : snapshot.mode === 'random' ? '⚡' : '🌐'}
             </div>
-            <strong>Sohbet hazır — hiçbir mesaj kaydedilmez.</strong>
+            <strong>{t.emptyChatTitle}</strong>
             <p style={{ marginTop: '8px' }}>
               {snapshot.mode === 'private'
-                ? 'Davet & QR butonundan linki paylaş. Linkteki #r= anahtarı sunucuya asla gönderilmez.'
+                ? t.emptyChatPrivate
                 : snapshot.mode === 'random'
-                  ? 'Karşındaki anonim kullanıcıyla taze ECDH P-256 anahtarı kuruldu. İlk mesajı yazabilirsin!'
-                  : 'Bu odada aktif olan herkesle gerçek zamanlı ve iz bırakmadan sohbet edebilirsin.'}
+                  ? t.emptyChatRandom
+                  : t.emptyChatPublic}
             </p>
           </div>
         ) : (
@@ -412,8 +413,7 @@ export function ChatView(props: ChatViewProps) {
         {snapshot.incomingTransfers.map((tr) => (
           <div key={tr.fileId} class="msg-row other">
             <div class="msg-bubble" style={{ fontSize: '12.5px', color: 'var(--text-1)' }}>
-              📥 <strong>{tr.senderName}</strong> gönderiyor: {tr.name} (%
-              {Math.round(tr.progress * 100)})
+              {t.incomingTransfer(tr.senderName, tr.name, Math.round(tr.progress * 100))}
             </div>
           </div>
         ))}
@@ -421,7 +421,7 @@ export function ChatView(props: ChatViewProps) {
 
       <div class="typing-bar">
         {snapshot.typingNames.length > 0 && (
-          <span>✍️ {snapshot.typingNames.join(', ')} yazıyor...</span>
+          <span>{t.typingOne(snapshot.typingNames.join(', '))}</span>
         )}
       </div>
 
@@ -439,38 +439,35 @@ export function ChatView(props: ChatViewProps) {
               class="btn btn-sm"
               disabled={isSendingFile}
               onClick={() => fileInputRef.current?.click()}
-              title="Görsel (EXIF otomatik silinir) veya 512 KB'a kadar geçici dosya paylaş"
+              title={t.attachTitle}
             >
-              {isSendingFile ? '⏳ Şifreleniyor...' : '📎 Görsel / Dosya'}
+              {isSendingFile ? t.attachEncrypting : t.attachBtn}
             </button>
 
             {isPublic ? (
-              <span
-                class="pill pill-amber"
-                title="Genel odalarda tüm mesajlar ve dosyalar herkes için sabit 5 dakika sonunda otomatik silinir"
-              >
-                ⏱️ Sabit: 5 dk
+              <span class="pill pill-amber" title={t.fixed5mTitle}>
+                {t.fixed5mPill}
               </span>
             ) : (
               <select
                 class="select"
                 style={{ width: 'auto', padding: '5px 8px', fontSize: '12px' }}
                 value={ttl}
-                onChange={(e) => setTtl(Number((e.target as HTMLSelectElement).value) as TtlOption)}
-                aria-label="Mesaj kendi kendini imha süresi"
+                onChange={(e) =>
+                  setTtl(Number((e.target as HTMLSelectElement).value) as TtlOption)
+                }
+                aria-label="Message TTL"
               >
                 {TTL_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>
-                    {ttlLabel(opt)}
+                    {ttlLabel(opt, t)}
                   </option>
                 ))}
               </select>
             )}
           </div>
 
-          <span style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>
-            Görsel yapıştır (Ctrl+V) veya sürükle · Maks. 512 KB · EXIF temizlenir
-          </span>
+          <span style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>{t.composerHint}</span>
         </div>
 
         <div class="composer-input-row">
@@ -479,11 +476,7 @@ export function ChatView(props: ChatViewProps) {
             rows={1}
             maxLength={MAX_MESSAGE_LENGTH}
             value={text}
-            placeholder={
-              snapshot.peerLeft
-                ? 'Karşı taraf ayrıldı. Yeni biriyle eşleşebilirsin...'
-                : 'Şifreli mesaj yaz... (Enter gönderir)'
-            }
+            placeholder={snapshot.peerLeft ? t.composerPlaceholderLeft : t.composerPlaceholder}
             onInput={(e) => {
               const val = (e.target as HTMLTextAreaElement).value;
               setText(val);
@@ -498,14 +491,14 @@ export function ChatView(props: ChatViewProps) {
             style={{ height: '42px', padding: '0 18px' }}
             disabled={!text.trim()}
           >
-            Gönder
+            {t.sendBtn}
           </button>
         </div>
       </form>
 
       {lightboxUrl && (
         <div class="modal-backdrop" onClick={() => setLightboxUrl(null)}>
-          <img class="lightbox-img" src={lightboxUrl} alt="Tam ekran görsel" />
+          <img class="lightbox-img" src={lightboxUrl} alt="Preview" />
         </div>
       )}
     </section>

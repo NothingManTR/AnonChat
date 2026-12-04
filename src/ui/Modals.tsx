@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import QRCode from 'qrcode';
+import type { Translations } from '../i18n/translations';
 import type { RelayStatus } from '../network/transport';
 import { runPrivacyAudit } from '../privacy/audit';
 
 interface InviteModalProps {
+  t: Translations;
   inviteUrl: string;
   isPublic: boolean;
   hasPassphrase: boolean;
@@ -14,6 +16,7 @@ interface InviteModalProps {
 }
 
 export function InviteModal(props: InviteModalProps) {
+  const { t } = props;
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -38,28 +41,21 @@ export function InviteModal(props: InviteModalProps) {
     <div class="modal-backdrop" onClick={props.onClose}>
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
-          <h2>{props.isPublic ? '🌐 Açık Oda Linki & QR' : '🔗 Şifreli Oda Daveti & QR'}</h2>
+          <h2>{props.isPublic ? t.inviteModalPublicTitle : t.inviteModalPrivateTitle}</h2>
           <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
             ✕
           </button>
         </div>
 
         <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.5 }}>
-          {props.isPublic
-            ? 'Bu linki paylaşarak diğerlerini aynı açık odaya davet edebilirsin.'
-            : 'Odanın 256-bit gizli anahtarı yalnızca URL\'nin #hash bölümünde taşınır; GitHub Pages veya ara sunuculara HTTP isteğiyle asla gönderilmez.'}
+          {props.isPublic ? t.inviteModalPublicDesc : t.inviteModalPrivateDesc}
         </p>
 
-        {props.hasPassphrase && (
-          <div class="warn-callout">
-            🔑 Bu oda ek bir <strong>parola</strong> ile korunuyor. Katılacak kişiye parolayı ayrı
-            bir kanaldan iletmeyi unutma.
-          </div>
-        )}
+        {props.hasPassphrase && <div class="warn-callout">{t.inviteModalPassWarn}</div>}
 
         {qrDataUrl && (
           <div class="qr-frame">
-            <img src={qrDataUrl} alt="Oda davet QR kodu" />
+            <img src={qrDataUrl} alt="Room Invite QR Code" />
           </div>
         )}
 
@@ -67,14 +63,12 @@ export function InviteModal(props: InviteModalProps) {
 
         <div class="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <button type="button" class="btn btn-primary" onClick={props.onCopy}>
-            📋 Davet Linkini Kopyala
+            {t.copyInviteBtn}
           </button>
 
           {!props.isPublic && (
             <button type="button" class="btn btn-sm" onClick={props.onToggleHideHash}>
-              {props.hashHidden
-                ? '👁️ Adres Çubuğunda Göster'
-                : '🙈 Adres Çubuğundan Anahtarı Gizle'}
+              {props.hashHidden ? t.showHashBtn : t.hideHashBtn}
             </button>
           )}
         </div>
@@ -84,6 +78,7 @@ export function InviteModal(props: InviteModalProps) {
 }
 
 interface SasModalProps {
+  t: Translations;
   emojis: string[];
   hex: string;
   roomTagShort: string;
@@ -91,27 +86,26 @@ interface SasModalProps {
 }
 
 export function SasModal(props: SasModalProps) {
+  const { t } = props;
   return (
     <div class="modal-backdrop" onClick={props.onClose}>
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
-          <h2>🛡️ Güvenlik Kodu Doğrulaması (SAS)</h2>
+          <h2>{t.sasModalTitle}</h2>
           <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
             ✕
           </button>
         </div>
 
         <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.5 }}>
-          Bu kod, odanızın aktif <strong>AES-256-GCM</strong> anahtarından deterministik olarak
-          türetilmiştir. Karşı tarafla aşağıdaki 4 emoji ve 6 karakterlik kod birebir aynıysa,
-          aranızda aracı saldırısı (MITM) olmadığını doğrulamış olursunuz.
+          {t.sasModalDesc}
         </p>
 
         <div class="sas-big">
           <div class="sas-big-emojis">{props.emojis.join(' ')}</div>
           <div class="sas-big-hex">{props.hex}</div>
           <div style={{ fontSize: '11.5px', color: 'var(--text-2)', marginTop: '8px' }}>
-            Opak Yönlendirme Etiketi: <code>{props.roomTagShort}…</code>
+            {t.sasOpaqueTag} <code>{props.roomTagShort}…</code>
           </div>
         </div>
       </div>
@@ -120,6 +114,7 @@ export function SasModal(props: SasModalProps) {
 }
 
 interface RelayAuditModalProps {
+  t: Translations;
   relays: RelayStatus[];
   onAddRelay: (url: string) => void;
   onRemoveRelay: (url: string) => void;
@@ -127,6 +122,7 @@ interface RelayAuditModalProps {
 }
 
 export function RelayAuditModal(props: RelayAuditModalProps) {
+  const { t } = props;
   const [customUrl, setCustomUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const audit = runPrivacyAudit();
@@ -138,7 +134,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
       props.onAddRelay(customUrl);
       setCustomUrl('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Relay eklenemedi');
+      setError(err instanceof Error ? err.message : t.addRelayError);
     }
   };
 
@@ -146,7 +142,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
     <div class="modal-backdrop" onClick={props.onClose}>
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
-          <h2>📡 Relay Havuzu &amp; Canlı Gizlilik Denetimi</h2>
+          <h2>{t.relayModalTitle}</h2>
           <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
             ✕
           </button>
@@ -154,23 +150,23 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
 
         <div>
           <div class="field-label" style={{ marginBottom: '8px' }}>
-            Canlı Tarayıcı Sıfır Depolama Denetimi
+            {t.auditHeading}
           </div>
           <div class="audit-grid">
             <div class="audit-stat">
               <span>localStorage</span>
-              <strong>{audit.localStorageItems} kayıt (0 Byte)</strong>
+              <strong>{t.auditItems(audit.localStorageItems)}</strong>
             </div>
             <div class="audit-stat">
               <span>sessionStorage</span>
-              <strong>{audit.sessionStorageItems} kayıt (0 Byte)</strong>
+              <strong>{t.auditItems(audit.sessionStorageItems)}</strong>
             </div>
             <div class="audit-stat">
-              <span>Çerezler (Cookies)</span>
-              <strong>{audit.cookieBytes} Byte</strong>
+              <span>{t.auditCookies}</span>
+              <strong>{t.auditBytes(audit.cookieBytes)}</strong>
             </div>
             <div class="audit-stat">
-              <span>Referrer Politikası</span>
+              <span>{t.auditReferrer}</span>
               <strong>{audit.referrerPolicy}</strong>
             </div>
           </div>
@@ -178,7 +174,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
 
         <div>
           <div class="field-label" style={{ marginBottom: '8px' }}>
-            Nostr Ephemeral Relay Durumları (NIP-01 Kind 21420 / 21421)
+            {t.relaysHeading}
           </div>
           <div class="relay-list">
             {props.relays.map((r) => (
@@ -214,7 +210,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
                       type="button"
                       class="btn btn-sm btn-ghost"
                       onClick={() => props.onRemoveRelay(r.url)}
-                      title="Bu relay'i bu oturumdan çıkar"
+                      title={t.removeRelayTitle}
                     >
                       ✕
                     </button>
@@ -227,7 +223,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
 
         <form class="field-group" onSubmit={handleAdd}>
           <label class="field-label" htmlFor="custom-relay">
-            Özel Relay Ekle (Sadece RAM — sekme kapanınca silinir)
+            {t.addRelayLabel}
           </label>
           <div class="row">
             <input
@@ -236,10 +232,10 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
               type="url"
               value={customUrl}
               onInput={(e) => setCustomUrl((e.target as HTMLInputElement).value)}
-              placeholder="wss://senin-relayin.example"
+              placeholder={t.addRelayPlaceholder}
             />
             <button type="submit" class="btn" disabled={!customUrl.trim()}>
-              Ekle
+              {t.addRelayBtn}
             </button>
           </div>
           {error && <span style={{ fontSize: '12px', color: '#fca5a5' }}>{error}</span>}
@@ -250,15 +246,17 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
 }
 
 interface SecurityModelModalProps {
+  t: Translations;
   onClose: () => void;
 }
 
 export function SecurityModelModal(props: SecurityModelModalProps) {
+  const { t } = props;
   return (
     <div class="modal-backdrop" onClick={props.onClose}>
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
-          <h2>🛡️ Güvenlik Modeli ve Açık Kaynak Katkı</h2>
+          <h2>{t.secModalTitle}</h2>
           <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
             ✕
           </button>
@@ -266,61 +264,36 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
 
         <div>
           <div class="field-label" style={{ marginBottom: '6px', color: '#6ee7b7' }}>
-            ✅ AnonChat Neleri Garanti Eder?
+            {t.secGuaranteesHeading}
           </div>
           <ul class="ok-list">
             <li>
-              <strong>Sıfır Depolama (Sadece RAM):</strong> Veritabanı, özel sunucu,{' '}
-              <code>localStorage</code>, <code>sessionStorage</code>, <code>IndexedDB</code> ve
-              çerez kullanılmaz. Sekme kapanınca veya <strong>Yak (Esc×2)</strong> basılınca tüm
-              mesajlar ve bellek içi görsel tamponları sıfırlanır.
+              <strong>{t.secBullet1Title}</strong> {t.secBullet1Body}
             </li>
             <li>
-              <strong>Uçtan Uca Şifreleme (AES-256-GCM + HKDF + ECDH P-256):</strong> Özel odalar ve
-              1-1 rastgele eşleşmeler tamamen tarayıcı içindeki Web Crypto API ile şifrelenir.
-              Relay&apos;ler yalnızca opak şifreli veri görür ve NIP-01 ephemeral kuralları gereği
-              diskte saklamaz.
+              <strong>{t.secBullet2Title}</strong> {t.secBullet2Body}
             </li>
             <li>
-              <strong>Eşler Arası IP Gizliliği (Metin Sohbeti):</strong> Metin sohbetinde doğrudan
-              WebRTC P2P yerine relay katmanı kullanıldığı için sohbet ettiğin diğer kullanıcılar
-              senin IP adresini göremez.
+              <strong>{t.secBullet3Title}</strong> {t.secBullet3Body}
             </li>
             <li>
-              <strong>Genel Odalarda Otomatik Geçmiş Silme &amp; Kayıtsız Sesli Sohbet:</strong>{' '}
-              Açık konu odalarındaki tüm mesajlar herkes için sabit 5 dk içinde otomatik silinir.
-              İsteğe bağlı sesli sohbet DTLS-SRTP şifreli WebRTC ses akışı kullanır ve sinyallemesi
-              odanın AES-256-GCM anahtarıyla şifrelenir.
-            </li>
-            <li>
-              <strong>Otomatik EXIF Temizliği &amp; URL #Hash Koruması:</strong> Paylaşılan
-              görsellerin GPS/kamera EXIF verileri gönderimden önce temizlenir. Oda anahtarı URL{' '}
-              <code>#fragment</code> içinde taşınır ve HTTP sunucularına gitmez.
+              <strong>{t.secBullet4Title}</strong> {t.secBullet4Body}
             </li>
           </ul>
         </div>
 
         <div class="warn-callout">
-          <strong>⚠️ Bilinen Ağ Sınırları (Şeffaf Bilgilendirme):</strong>
+          <strong>{t.secLimitsTitle}</strong>
           <div style={{ marginTop: '6px' }}>
-            1) Genel Nostr relay&apos;leri mesaj içeriklerini <strong>asla okuyamaz</strong> ve
-            saklamaz; ancak ağ (TCP/WebSocket) düzeyinde bağlantı kuran cihazın{' '}
-            <strong>IP adresini görebilir</strong>.
+            {t.secLimit1}
             <br />
-            2) İsteğe bağlı <strong>Sesli Sohbet</strong> WebRTC P2P üzerinden doğrudan aktığı için
-            yalnızca sesli aramaya katılan eşler birbirinin IP adresini görebilir. Ağ düzeyinde de
-            tam anonimlik için <strong>VPN</strong> veya <strong>Tor Browser</strong> önerilir.
+            {t.secLimit2}
           </div>
         </div>
 
         <div class="pr-callout">
-          <strong>🤝 Bu Sınır İçin Çözümün mü Var? Pull Request Bekliyoruz!</strong>
-          <span>
-            Tamamen statik GitHub Pages ortamında tarayıcıdan relay&apos;lere karşı ağ düzeyi IP
-            anonimliğini iyileştirecek fikirlerin veya teknik çözümlerin varsa (ör. Tor/Onion
-            köprüleri, Nym mixnet entegrasyonu, oblivious proxy/relay yönlendirme vb.), projeye{' '}
-            <strong>Pull Request</strong> açarak katkıda bulunman gerçekten harika olur!
-          </span>
+          <strong>{t.secPrTitle}</strong>
+          <span>{t.secPrBody}</span>
           <div>
             <a
               class="btn btn-sm btn-blue"
@@ -328,7 +301,7 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              🚀 GitHub&apos;da Pull Request Aç (NothingManTR/AnonChat)
+              {t.secPrBtn}
             </a>
           </div>
         </div>

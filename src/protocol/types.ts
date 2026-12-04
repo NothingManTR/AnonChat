@@ -2,6 +2,7 @@ import { isValidPublicEcdhJwk, type PublicEcdhJwk } from '../crypto/ecdh';
 
 export const NOSTR_KIND_LOBBY = 21420;
 export const NOSTR_KIND_ROOM = 21421;
+export const NOSTR_KIND_PUBLIC_CHAT = 1421; // Regular kind with NIP-40 expiration (+5m) for public rooms only
 
 export const MAX_MESSAGE_LENGTH = 4000;
 export const MAX_NICKNAME_LENGTH = 28;

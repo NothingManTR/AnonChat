@@ -3,7 +3,9 @@ import { randomId } from '../crypto/encoding';
 import { FileReassembler, type PreparedFile } from '../protocol/media';
 import {
   EVENT_TIME_SKEW_SEC,
+  NOSTR_KIND_PUBLIC_CHAT,
   NOSTR_KIND_ROOM,
+  PUBLIC_ROOM_FIXED_TTL,
   parseWireMessage,
   resolveEffectiveTtl,
   sanitizeNickname,
@@ -89,6 +91,7 @@ export interface RoomEngineConfig {
   peerTimeoutMs?: number;
   ttlSweepIntervalMs?: number;
   onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
+  formatLeaveNotice?: (isRandom: boolean, senderName: string) => string;
 }
 
 const MAX_MESSAGES_IN_RAM = 300;
@@ -123,6 +126,7 @@ export class RoomEngine {
   private readonly chunkDelayMs: number;
   private readonly peerTimeoutMs: number;
   private readonly onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
+  private readonly formatLeaveNotice: (isRandom: boolean, senderName: string) => string;
 
   private readonly reassembler = new FileReassembler();
   private readonly messages: ChatMessage[] = [];
@@ -138,6 +142,7 @@ export class RoomEngine {
   private localVoiceMuted = false;
 
   private unsubscribeRelay: (() => void) | null = null;
+  private unsubscribePublicHistory: (() => void) | null = null;
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private lastTypingSentAt = 0;
@@ -153,6 +158,10 @@ export class RoomEngine {
     this.chunkDelayMs = config.chunkDelayMs ?? 60;
     this.peerTimeoutMs = config.peerTimeoutMs ?? 40_000;
     this.onHandshakeAck = config.onHandshakeAck;
+    this.formatLeaveNotice =
+      config.formatLeaveNotice ??
+      ((isRandom, name) =>
+        isRandom ? `${name} left the chat. You can match with someone new.` : `${name} left the room.`);
 
     const presenceIntervalMs = config.presenceIntervalMs ?? 15_000;
     const ttlSweepIntervalMs = config.ttlSweepIntervalMs ?? 1000;
@@ -160,8 +169,8 @@ export class RoomEngine {
     this.start(presenceIntervalMs, ttlSweepIntervalMs);
   }
 
-  private aadFor(pubkey: string): string {
-    return `${this.material.roomTag}:${pubkey}:${NOSTR_KIND_ROOM}`;
+  private aadFor(pubkey: string, kind: number = NOSTR_KIND_ROOM): string {
+    return `${this.material.roomTag}:${pubkey}:${kind}`;
   }
 
   private start(presenceIntervalMs: number, ttlSweepIntervalMs: number): void {
@@ -174,6 +183,22 @@ export class RoomEngine {
         void this.handleIncomingEvent(ev);
       }
     );
+
+    // Public rooms also subscribe to rolling 5-minute NIP-40 expiring chat events
+    // so joining or re-entering within 5 minutes preserves the active conversation window.
+    if (this.mode === 'public') {
+      const sinceSec = Math.floor(Date.now() / 1000) - PUBLIC_ROOM_FIXED_TTL;
+      this.unsubscribePublicHistory = this.transport.subscribe(
+        {
+          kinds: [NOSTR_KIND_PUBLIC_CHAT],
+          '#t': [this.material.roomTag],
+          since: sinceSec,
+        },
+        (ev) => {
+          void this.handleIncomingEvent(ev);
+        }
+      );
+    }
 
     // Announce presence right away and periodically
     void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
@@ -295,7 +320,17 @@ export class RoomEngine {
   private pushMessage(msg: ChatMessage): void {
     if (this.seenMessageIds.has(msg.id)) return;
     this.seenMessageIds.add(msg.id);
-    this.messages.push(msg);
+
+    // Keep messages sorted chronologically (handles out-of-order 5-min public history backfill)
+    if (this.messages.length === 0 || this.messages[this.messages.length - 1].ts <= msg.ts) {
+      this.messages.push(msg);
+    } else {
+      let idx = this.messages.length;
+      while (idx > 0 && this.messages[idx - 1].ts > msg.ts) {
+        idx--;
+      }
+      this.messages.splice(idx, 0, msg);
+    }
 
     while (this.messages.length > MAX_MESSAGES_IN_RAM) {
       const evicted = this.messages.shift();
@@ -323,9 +358,16 @@ export class RoomEngine {
 
   private async sendWire(payload: WireMessage): Promise<void> {
     if (this.destroyed) return;
-    const aad = this.aadFor(this.transport.identity.publicKey);
+    const isPublicChat = this.mode === 'public' && payload.type === 'chat';
+    const kind = isPublicChat ? NOSTR_KIND_PUBLIC_CHAT : NOSTR_KIND_ROOM;
+    const aad = this.aadFor(this.transport.identity.publicKey, kind);
     const encrypted = await encryptJson(this.material.encKey, payload, aad);
-    await this.transport.publish(NOSTR_KIND_ROOM, [['t', this.material.roomTag]], encrypted);
+    const tags: string[][] = [['t', this.material.roomTag]];
+    if (isPublicChat) {
+      const expSec = Math.floor(Date.now() / 1000) + PUBLIC_ROOM_FIXED_TTL;
+      tags.push(['expiration', String(expSec)]);
+    }
+    await this.transport.publish(kind, tags, encrypted);
   }
 
   async sendText(rawText: string, ttl: TtlOption = 0): Promise<void> {
@@ -448,12 +490,20 @@ export class RoomEngine {
     if (this.destroyed) return;
     if (ev.pubkey === this.transport.identity.publicKey) return;
 
+    const isPublicHistoryEvent = this.mode === 'public' && ev.kind === NOSTR_KIND_PUBLIC_CHAT;
     const nowSec = Math.floor(Date.now() / 1000);
-    if (Math.abs(nowSec - ev.created_at) > EVENT_TIME_SKEW_SEC) return;
+    if (isPublicHistoryEvent) {
+      // Allow up to PUBLIC_ROOM_FIXED_TTL (5 min) rolling history; reject far-future timestamps
+      if (ev.created_at < nowSec - PUBLIC_ROOM_FIXED_TTL || ev.created_at > nowSec + EVENT_TIME_SKEW_SEC) {
+        return;
+      }
+    } else if (Math.abs(nowSec - ev.created_at) > EVENT_TIME_SKEW_SEC) {
+      return;
+    }
 
     let decoded: unknown;
     try {
-      decoded = await decryptJson(this.material.encKey, ev.content, this.aadFor(ev.pubkey));
+      decoded = await decryptJson(this.material.encKey, ev.content, this.aadFor(ev.pubkey, ev.kind));
     } catch {
       // Event either belongs to a different passphrase or tampered AAD — silently drop
       return;
@@ -461,6 +511,7 @@ export class RoomEngine {
 
     const msg = parseWireMessage(decoded);
     if (!msg) return;
+    if (isPublicHistoryEvent && msg.type !== 'chat') return;
 
     const now = Date.now();
 
@@ -493,9 +544,9 @@ export class RoomEngine {
         }
         if (this.mode === 'random') {
           this.peerLeft = true;
-          this.addSystemNotice(`${msg.senderName} sohbetten ayrıldı. Yeni biriyle eşleşebilirsin.`);
+          this.addSystemNotice(this.formatLeaveNotice(true, msg.senderName));
         } else {
-          this.addSystemNotice(`${msg.senderName} odadan ayrıldı.`);
+          this.addSystemNotice(this.formatLeaveNotice(false, msg.senderName));
         }
         this.emit();
         break;
@@ -520,9 +571,17 @@ export class RoomEngine {
       }
 
       case 'chat': {
-        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
-        this.typingPeers.delete(ev.pubkey);
         const effectiveTtl = resolveEffectiveTtl(this.mode, msg.ttl);
+        const eventMs = Math.min(now, ev.created_at * 1000);
+        const msgTs = isPublicHistoryEvent ? eventMs : now;
+        const expiresAt = effectiveTtl > 0 ? msgTs + effectiveTtl * 1000 : null;
+        if (expiresAt !== null && now >= expiresAt) {
+          return;
+        }
+        if (!isPublicHistoryEvent || now - eventMs < this.peerTimeoutMs) {
+          this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: eventMs });
+        }
+        this.typingPeers.delete(ev.pubkey);
         this.pushMessage({
           id: msg.id,
           kind: 'text',
@@ -530,9 +589,9 @@ export class RoomEngine {
           senderName: msg.senderName,
           isSelf: false,
           text: msg.text,
-          ts: now,
+          ts: msgTs,
           ttl: effectiveTtl,
-          expiresAt: effectiveTtl > 0 ? now + effectiveTtl * 1000 : null,
+          expiresAt,
         });
         break;
       }
@@ -706,6 +765,10 @@ export class RoomEngine {
     if (this.unsubscribeRelay) {
       this.unsubscribeRelay();
       this.unsubscribeRelay = null;
+    }
+    if (this.unsubscribePublicHistory) {
+      this.unsubscribePublicHistory();
+      this.unsubscribePublicHistory = null;
     }
 
     for (const m of this.messages) {

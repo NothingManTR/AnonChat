@@ -1,26 +1,32 @@
 import { randomBytes } from '../crypto/encoding';
+import type { Locale } from '../i18n/translations';
 
-const ADJECTIVES = [
+const ADJECTIVES_EN = [
+  'Silent', 'Night', 'Shadow', 'Cipher', 'Hidden', 'Distant', 'Cool', 'North',
+  'Deep', 'Quiet', 'Swift', 'Calm', 'Cloud', 'Cosmic', 'Digital', 'Free',
+];
+
+const NOUNS_EN = [
+  'Raven', 'Owl', 'Fox', 'Traveler', 'Scout', 'Wolf', 'Star', 'Wind',
+  'Hawk', 'Ocean', 'River', 'Beacon', 'Compass', 'Drift', 'Gull', 'Peak',
+];
+
+const ADJECTIVES_TR = [
   'Sessiz', 'Gece', 'Golge', 'Sifreli', 'Gizli', 'Uzak', 'Serin', 'Kuzey',
   'Derin', 'Yalniz', 'Hizli', 'Sakin', 'Bulut', 'Kozmik', 'Dijital', 'Ozgur',
 ];
 
-const NOUNS = [
+const NOUNS_TR = [
   'Kuzgun', 'Baykus', 'Tilki', 'Yolcu', 'Kasif', 'Kurt', 'Yildiz', 'Ruzgar',
-  'Kartal', 'Deniz', 'Nehir', 'Fener', 'Pusula', 'Golge', 'Marti', 'Zirve',
+  'Kartal', 'Deniz', 'Nehir', 'Fener', 'Pusula', 'Marti', 'Zirve', 'Rota',
 ];
 
-export function generateRandomNickname(): string {
+export function generateRandomNickname(locale: Locale = 'en'): string {
   const bytes = randomBytes(3);
-  const adj = ADJECTIVES[bytes[0] % ADJECTIVES.length];
-  const noun = NOUNS[bytes[1] % NOUNS.length];
+  const adjs = locale === 'tr' ? ADJECTIVES_TR : ADJECTIVES_EN;
+  const nouns = locale === 'tr' ? NOUNS_TR : NOUNS_EN;
+  const adj = adjs[bytes[0] % adjs.length];
+  const noun = nouns[bytes[1] % nouns.length];
   const num = (bytes[2] % 90) + 10;
   return `${adj}${noun}${num}`;
 }
-
-export const PUBLIC_ROOMS: ReadonlyArray<{ slug: string; title: string; desc: string }> = [
-  { slug: 'genel', title: '#genel', desc: 'Serbest Türkçe anonim sohbet' },
-  { slug: 'teknoloji', title: '#teknoloji', desc: 'Yazılım, gizlilik, açık kaynak' },
-  { slug: 'gece-sohbeti', title: '#gece-sohbeti', desc: 'Gece kuşları ve uzun muhabbetler' },
-  { slug: 'ingilizce', title: '#ingilizce', desc: 'English & global open lounge' },
-];

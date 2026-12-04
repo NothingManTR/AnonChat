@@ -11,6 +11,7 @@ import {
   type RoomKeyMaterial,
 } from '../crypto/e2ee';
 import { wipeBytes } from '../crypto/encoding';
+import { DEFAULT_LOCALE, getTranslations, type Locale } from '../i18n/translations';
 import {
   RandomMatchmaker,
   type MatchmakerSnapshot,
@@ -18,8 +19,8 @@ import {
 } from '../network/matchmaker';
 import { NostrRelayPool } from '../network/relayPool';
 import { RoomEngine, type RoomSnapshot } from '../network/roomEngine';
-import { VoiceEngine, type VoiceSnapshot } from '../network/voiceEngine';
 import type { RelayStatus } from '../network/transport';
+import { VoiceEngine, type VoiceSnapshot } from '../network/voiceEngine';
 import { prepareOutgoingFile } from '../protocol/media';
 import { sanitizeNickname, type RoomMode } from '../protocol/types';
 import { ChatView } from './ChatView';
@@ -63,9 +64,14 @@ export function App() {
   const sessionMetaRef = useRef<ActiveSessionMeta | null>(null);
   const lastEscRef = useRef<number>(0);
 
+  const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
+  const t = getTranslations(locale);
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [view, setView] = useState<ActiveView>('landing');
   const [modal, setModal] = useState<ActiveModal>(null);
-  const [nickname, setNickname] = useState<string>(() => generateRandomNickname());
+  const [nickname, setNickname] = useState<string>(() => generateRandomNickname(DEFAULT_LOCALE));
   const [relayStatuses, setRelayStatuses] = useState<RelayStatus[]>(() =>
     poolRef.current!.getStatuses()
   );
@@ -88,6 +94,14 @@ export function App() {
   const [toast, setToast] = useState<{ msg: string; danger: boolean } | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Sync document language and page title cleanly (RAM-only)
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = t.htmlLang;
+      document.title = t.pageTitle;
+    }
+  }, [t]);
 
   const showToast = useCallback((msg: string, danger = false) => {
     setToast({ msg, danger });
@@ -169,6 +183,10 @@ export function App() {
         mode,
         label,
         nickname,
+        formatLeaveNotice: (isRandom, senderName) =>
+          isRandom
+            ? tRef.current.peerLeftRandom(senderName)
+            : tRef.current.peerLeftRoom(senderName),
       });
 
       if (welcomeNotice) {
@@ -209,14 +227,14 @@ export function App() {
       await mountRoom(
         material,
         'private',
-        hasPass ? 'Özel E2EE Oda (Parolalı)' : 'Özel E2EE Oda',
+        hasPass ? tRef.current.privateRoomPassLabel : tRef.current.privateRoomLabel,
         {
           mode: 'private',
           inviteUrl,
           hasPassphrase: hasPass,
           roomSecretRef: rawSecret,
         },
-        'Özel E2EE oda oluşturuldu. Anahtar yalnızca bu cihazın RAM belleğinde ve davet linkinin #hash kısmında bulunur.'
+        tRef.current.welcomePrivate
       );
     },
     [mountRoom]
@@ -228,7 +246,7 @@ export function App() {
         const secret = generateRoomSecret();
         await openPrivateRoomWithSecret(secret, passphrase, true);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Oda oluşturulamadı', true);
+        showToast(err instanceof Error ? err.message : 'Failed to create room', true);
       }
     },
     [openPrivateRoomWithSecret, showToast]
@@ -240,7 +258,7 @@ export function App() {
       const fragment = hashIdx >= 0 ? rawInput.slice(hashIdx) : `#${rawInput.replace(/^#/, '')}`;
       const parsed = parseInviteHash(fragment);
       if (!parsed) {
-        showToast('Geçersiz davet linki veya oda kodu (#r=... bulunamadı).', true);
+        showToast(tRef.current.invalidInviteToast, true);
         return;
       }
       if (parsed.hasPassphrase && !passphrase.trim()) {
@@ -279,7 +297,7 @@ export function App() {
           hasPassphrase: false,
           roomSecretRef: null,
         },
-        `#${slug} açık odasına katıldın. Mesajlar hiçbir sunucuda arşivlenmez.`
+        tRef.current.welcomePublic(slug)
       );
     },
     [mountRoom]
@@ -310,7 +328,7 @@ export function App() {
               matchCriteria: { lang, topic },
               matchedPeerPubkey: result.peerPubkey,
             },
-            `${result.peerName} ile uçtan uca şifreli (ECDH P-256) 1-1 sohbet başladı!`
+            tRef.current.welcomeRandom(result.peerName)
           );
         },
       });
@@ -335,10 +353,6 @@ export function App() {
     setView('landing');
   }, [teardownMatchmaker, teardownRoom]);
 
-  /**
-   * PANIC / BURN: Immediately destroys all RAM state, revokes blob URLs, closes all relay sockets,
-   * wipes URL hash, rotates ephemeral Nostr identity, and resets nickname.
-   */
   const handlePanicBurn = useCallback(() => {
     void teardownRoom(false);
     teardownMatchmaker();
@@ -354,13 +368,12 @@ export function App() {
       window.history.replaceState(null, '', window.location.pathname);
     }
 
-    setNickname(generateRandomNickname());
+    setNickname(generateRandomNickname(locale));
     setModal(null);
     setView('landing');
-    showToast('🔥 Panik / Yak tamamlandı: Tüm RAM mesajları, anahtarlar, görseller ve bağlantılar imha edildi.');
-  }, [pendingPassJoin, showToast, teardownMatchmaker, teardownRoom]);
+    showToast(tRef.current.burnToast);
+  }, [locale, pendingPassJoin, showToast, teardownMatchmaker, teardownRoom]);
 
-  // Subscribe to relay statuses & parse initial URL #hash invite on mount
   useEffect(() => {
     const pool = poolRef.current!;
     const unsubStatus = pool.onStatusChange((statuses) => setRelayStatuses(statuses));
@@ -395,11 +408,9 @@ export function App() {
       window.removeEventListener('beforeunload', onUnload);
       onUnload();
     };
-    // Run only once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Double-Esc Panic Burn shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -419,7 +430,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handlePanicBurn, modal]);
 
-  // Privacy veil on tab/window blur
   useEffect(() => {
     if (!autoVeil) {
       setIsVeiled(false);
@@ -444,7 +454,7 @@ export function App() {
     if (!hashHidden) {
       window.history.replaceState(null, '', window.location.pathname);
       setHashHidden(true);
-      showToast('Oda anahtarı adres çubuğundan gizlendi (RAM bellekte aktif).');
+      showToast(t.hashHiddenToast);
     } else {
       const idx = sessionMetaRef.current.inviteUrl.indexOf('#');
       if (idx >= 0) {
@@ -463,9 +473,17 @@ export function App() {
     if (!url) return;
     try {
       await navigator.clipboard.writeText(url);
-      showToast('📋 Davet linki panoya kopyalandı.');
+      showToast(t.copiedInviteToast);
     } catch {
-      showToast('Kopyalanamadı — linki kutudan manuel seçebilirsin.', true);
+      showToast(t.copyFailedToast, true);
+    }
+  };
+
+  const handleLocaleSwitch = (next: Locale) => {
+    if (next === locale) return;
+    setLocale(next);
+    if (view === 'landing') {
+      setNickname(generateRandomNickname(next));
     }
   };
 
@@ -484,23 +502,40 @@ export function App() {
             <div class="brand-mark">A</div>
             <div>
               <span class="brand-title">AnonChat</span>
-              <span class="brand-sub">Sıfır Veri · E2EE · GitHub Pages</span>
+              <span class="brand-sub">{t.brandSub}</span>
             </div>
           </button>
 
           <div class="topbar-actions">
+            <div class="lang-switch" role="group" aria-label="Language">
+              <button
+                type="button"
+                class={`lang-btn ${locale === 'en' ? 'active' : ''}`}
+                onClick={() => handleLocaleSwitch('en')}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                class={`lang-btn ${locale === 'tr' ? 'active' : ''}`}
+                onClick={() => handleLocaleSwitch('tr')}
+              >
+                TR
+              </button>
+            </div>
+
             <button
               type="button"
               class="btn btn-sm"
               onClick={() => setModal('relays')}
-              title="Relay havuzu ve canlı sıfır depolama denetimi"
+              title={t.relaysBtnTitle}
             >
               <span
                 class={`dot ${
                   connectedRelays > 0 ? 'dot-green' : view === 'landing' ? 'dot-amber' : 'dot-red'
                 }`}
               />
-              {connectedRelays}/{relayStatuses.length} Relay
+              {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
             </button>
 
             <button
@@ -509,42 +544,40 @@ export function App() {
               onClick={() => {
                 const next = !autoVeil;
                 setAutoVeil(next);
-                showToast(
-                  next
-                    ? '👁️ Gizlilik Perdesi açıldı: Başka pencereye geçince ekran bulanıklaşır.'
-                    : 'Gizlilik Perdesi kapatıldı.'
-                );
+                showToast(next ? t.veilEnabledToast : t.veilDisabledToast);
               }}
-              title="Sekme odağını kaybedince sohbeti otomatik bulanıklaştır"
+              title={t.veilTitle}
             >
-              {autoVeil ? '🙈 Perde: Açık' : '👁️ Perde'}
+              {autoVeil ? t.veilOn : t.veilOff}
             </button>
 
             <button
               type="button"
               class="btn btn-sm"
               onClick={() => setModal('security')}
-              title="Güvenlik modeli ve açık kaynak PR katkısı"
+              title={t.securityBtnTitle}
             >
-              🛡️ Güvenlik
+              {t.securityBtn}
             </button>
 
             <button
               type="button"
               class="btn btn-sm btn-danger"
               onClick={handlePanicBurn}
-              title="Anında tüm RAM verilerini, görselleri ve bağlantıları imha et (Kısayol: Esc ×2)"
+              title={t.burnTitle}
             >
-              🔥 Yak
+              {t.burnBtn}
             </button>
           </div>
         </header>
 
         {view === 'landing' && (
           <LandingView
+            locale={locale}
+            t={t}
             nickname={nickname}
             onNicknameChange={(v) => setNickname(v)}
-            onRandomizeNickname={() => setNickname(generateRandomNickname())}
+            onRandomizeNickname={() => setNickname(generateRandomNickname(locale))}
             onCreatePrivateRoom={(p) => void handleCreatePrivateRoom(p)}
             onJoinInviteInput={(raw, p) => void handleJoinInviteInput(raw, p)}
             onJoinPublicRoom={(slug) => void handleJoinPublicRoom(slug)}
@@ -567,10 +600,16 @@ export function App() {
               }}
             >
               <div style={{ fontSize: '34px' }}>🔐</div>
-              <h2 style={{ margin: 0 }}>Parola Korumalı Özel Oda</h2>
-              <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--text-1)', lineHeight: 1.5 }}>
-                Bu davet linki ek bir oda parolası ile güçlendirilmiş. Doğru parolayı girdiğinde
-                anahtar tarayıcı RAM&apos;inde türetilecektir.
+              <h2 style={{ margin: 0 }}>{t.passGateTitle}</h2>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: '13.5px',
+                  color: 'var(--text-1)',
+                  lineHeight: 1.5,
+                }}
+              >
+                {t.passGateDesc}
               </p>
               <input
                 class="input"
@@ -579,7 +618,7 @@ export function App() {
                 autoFocus
                 value={unlockPassInput}
                 onInput={(e) => setUnlockPassInput((e.target as HTMLInputElement).value)}
-                placeholder="Oda parolasını gir..."
+                placeholder={t.passGatePlaceholder}
               />
               <div class="row" style={{ width: '100%' }}>
                 <button
@@ -593,7 +632,7 @@ export function App() {
                     window.history.replaceState(null, '', window.location.pathname);
                   }}
                 >
-                  İptal
+                  {t.cancel}
                 </button>
                 <button
                   type="submit"
@@ -601,7 +640,7 @@ export function App() {
                   style={{ flex: 1 }}
                   disabled={!unlockPassInput.trim()}
                 >
-                  Odayı Aç
+                  {t.unlockRoom}
                 </button>
               </div>
             </form>
@@ -612,17 +651,27 @@ export function App() {
           <main class="center-panel">
             <div class="radar-card">
               <div class="radar-ring">📡</div>
-              <h2 style={{ margin: 0 }}>Rastgele Anonim Eş Aranıyor</h2>
+              <h2 style={{ margin: 0 }}>{t.searchingTitle}</h2>
               <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--text-1)' }}>
-                {matchSnapshot?.statusText ?? 'Lobiye bağlanılıyor...'}
+                {matchSnapshot
+                  ? t.matchStatus[matchSnapshot.statusKey]
+                  : t.matchStatus.searching}
               </p>
               <div class="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
-                <span class="pill pill-green">⏱ {matchSnapshot?.elapsedSec ?? 0} sn</span>
+                <span class="pill pill-green">
+                  ⏱ {matchSnapshot?.elapsedSec ?? 0} {t.secondsShort}
+                </span>
                 <span class="pill">
-                  📡 {connectedRelays}/{relayStatuses.length} Relay
+                  📡 {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
                 </span>
               </div>
-              <div style={{ fontSize: '11.5px', color: 'var(--text-2)', fontFamily: 'var(--font-mono)' }}>
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  color: 'var(--text-2)',
+                  fontFamily: 'var(--font-mono)',
+                }}
+              >
                 {matchSnapshot?.lobbyTag}
               </div>
               <button
@@ -633,7 +682,7 @@ export function App() {
                   setView('landing');
                 }}
               >
-                Aramayı İptal Et
+                {t.searchingCancel}
               </button>
             </div>
           </main>
@@ -641,6 +690,8 @@ export function App() {
 
         {view === 'chat' && roomSnapshot && (
           <ChatView
+            locale={locale}
+            t={t}
             snapshot={roomSnapshot}
             voice={voiceSnapshot}
             connectedRelayCount={connectedRelays}
@@ -652,24 +703,21 @@ export function App() {
               const prepared = await prepareOutgoingFile(file);
               await engineRef.current?.sendFile(prepared, ttl);
               if (prepared.exifStripped) {
-                showToast('🖼️ Görsel EXIF verileri temizlendi ve şifreli olarak gönderildi.');
+                showToast(t.exifSentToast);
               }
             }}
             onTyping={(isTyping) => engineRef.current?.sendTyping(isTyping)}
             onJoinVoice={async () => {
               try {
                 await voiceRef.current?.join();
-                showToast('🎙️ Geçici sesli sohbete katıldın (kayıt yok).');
+                showToast(t.voiceJoinedToast);
               } catch (err) {
-                showToast(
-                  err instanceof Error ? err.message : 'Sesli sohbete bağlanılamadı.',
-                  true
-                );
+                showToast(err instanceof Error ? err.message : t.voiceJoinError, true);
               }
             }}
             onLeaveVoice={async () => {
               await voiceRef.current?.leave(true);
-              showToast('📞 Sesli sohbetten ayrıldın, mikrofon kapatıldı.');
+              showToast(t.voiceLeftToast);
             }}
             onToggleMute={() => voiceRef.current?.toggleMute()}
             onToggleDeafen={() => voiceRef.current?.toggleDeafen()}
@@ -681,7 +729,7 @@ export function App() {
               roomSnapshot.mode === 'random'
                 ? () => {
                     const criteria = sessionMetaRef.current?.matchCriteria ?? {
-                      lang: 'tr' as const,
+                      lang: locale === 'tr' ? ('tr' as const) : ('en' as const),
                       topic: '',
                     };
                     const prevPeer = sessionMetaRef.current?.matchedPeerPubkey;
@@ -698,18 +746,17 @@ export function App() {
       {isVeiled && (
         <div class="veil-overlay" onClick={() => setIsVeiled(false)}>
           <div style={{ fontSize: '36px' }}>🙈</div>
-          <h2 style={{ margin: 0 }}>Gizlilik Perdesi Aktif</h2>
-          <p style={{ margin: 0, color: 'var(--text-1)', fontSize: '14px' }}>
-            Sohbete dönmek için ekrana dokun veya tıkla.
-          </p>
+          <h2 style={{ margin: 0 }}>{t.veilHeading}</h2>
+          <p style={{ margin: 0, color: 'var(--text-1)', fontSize: '14px' }}>{t.veilSub}</p>
           <button type="button" class="btn btn-primary" onClick={() => setIsVeiled(false)}>
-            Perdeyi Kaldır
+            {t.veilReveal}
           </button>
         </div>
       )}
 
       {modal === 'invite' && sessionMetaRef.current?.inviteUrl && (
         <InviteModal
+          t={t}
           inviteUrl={sessionMetaRef.current.inviteUrl}
           isPublic={sessionMetaRef.current.mode === 'public'}
           hasPassphrase={sessionMetaRef.current.hasPassphrase}
@@ -722,6 +769,7 @@ export function App() {
 
       {modal === 'sas' && roomSnapshot && (
         <SasModal
+          t={t}
           emojis={roomSnapshot.sasEmojis}
           hex={roomSnapshot.sasHex}
           roomTagShort={roomSnapshot.roomTagShort}
@@ -731,22 +779,22 @@ export function App() {
 
       {modal === 'relays' && (
         <RelayAuditModal
+          t={t}
           relays={relayStatuses}
           onAddRelay={(url) => {
             poolRef.current?.addRelay(url);
-            showToast('Özel relay yalnızca bu RAM oturumuna eklendi.');
+            showToast(t.customRelayToast);
           }}
           onRemoveRelay={(url) => poolRef.current?.removeRelay(url)}
           onClose={() => setModal(null)}
         />
       )}
 
-      {modal === 'security' && <SecurityModelModal onClose={() => setModal(null)} />}
+      {modal === 'security' && <SecurityModelModal t={t} onClose={() => setModal(null)} />}
 
       {toast && <div class={`toast ${toast.danger ? 'toast-danger' : ''}`}>{toast.msg}</div>}
     </>
   );
 }
 
-// Keep helper exported if needed by tests
 export { sanitizeNickname };

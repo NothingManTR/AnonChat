@@ -26,8 +26,18 @@ export interface MatchResult {
   peerPubkey: string;
 }
 
+export type MatchStatusKey =
+  | 'idle'
+  | 'searching'
+  | 'locking'
+  | 'accepting'
+  | 'handshaking'
+  | 'timeout'
+  | 'matched';
+
 export interface MatchmakerSnapshot {
   state: MatchmakerState;
+  statusKey: MatchStatusKey;
   statusText: string;
   elapsedSec: number;
   lobbyTag: string;
@@ -69,7 +79,8 @@ export class RandomMatchmaker {
   private readonly skippedPeers = new Map<string, number>();
 
   private state: MatchmakerState = 'idle';
-  private statusText = 'Hazır';
+  private statusKey: MatchStatusKey = 'idle';
+  private statusText = 'Ready';
   private startedAt = 0;
   private lobbyTag = '';
   private criteria: MatchCriteria = { lang: 'tr', topic: '', nickname: 'Anonim' };
@@ -105,6 +116,7 @@ export class RandomMatchmaker {
   getSnapshot(): MatchmakerSnapshot {
     return {
       state: this.state,
+      statusKey: this.statusKey,
       statusText: this.statusText,
       elapsedSec: this.startedAt > 0 ? Math.floor((Date.now() - this.startedAt) / 1000) : 0,
       lobbyTag: this.lobbyTag,
@@ -151,7 +163,8 @@ export class RandomMatchmaker {
     this.ecdhPair = await generateEcdhKeyPair();
     this.startedAt = Date.now();
     this.state = 'searching';
-    this.statusText = 'Anonim eş aranıyor...';
+    this.statusKey = 'searching';
+    this.statusText = 'Searching for an anonymous peer...';
     this.emit();
 
     this.transport.connect();
@@ -232,9 +245,10 @@ export class RandomMatchmaker {
       if (this.peerId < packet.peerId) {
         const matchId = randomId(12);
         this.state = 'locking';
+        this.statusKey = 'locking';
         this.pendingMatchId = matchId;
         this.pendingPeerPubkey = ev.pubkey;
-        this.statusText = 'Eşleşme bulundu, anahtar değişimi başlatılıyor...';
+        this.statusText = 'Match found, initiating key exchange...';
         this.emit();
 
         const offer = {
@@ -259,9 +273,10 @@ export class RandomMatchmaker {
       }
 
       this.state = 'locking';
+      this.statusKey = 'accepting';
       this.pendingMatchId = packet.matchId;
       this.pendingPeerPubkey = ev.pubkey;
-      this.statusText = 'Eşleşme kabul ediliyor, E2EE kanal kuruluyor...';
+      this.statusText = 'Accepting match, establishing E2EE channel...';
       this.emit();
 
       const accept = {
@@ -305,7 +320,8 @@ export class RandomMatchmaker {
     this.pendingMatchId = null;
     this.pendingPeerPubkey = null;
     this.state = 'searching';
-    this.statusText = 'Bağlantı zaman aşımına uğradı, yeni eş aranıyor...';
+    this.statusKey = 'timeout';
+    this.statusText = 'Handshake timed out, resuming search...';
     this.emit();
     void this.broadcastSeek();
   }
@@ -318,7 +334,8 @@ export class RandomMatchmaker {
     if (!this.ecdhPair) return;
 
     this.state = 'handshaking';
-    this.statusText = 'ECDH P-256 ile uçtan uca şifreli kanal doğrulanıyor...';
+    this.statusKey = 'handshaking';
+    this.statusText = 'Verifying ECDH P-256 end-to-end encrypted channel...';
     this.emit();
 
     let sharedSecret: Uint8Array | null = null;
@@ -399,7 +416,8 @@ export class RandomMatchmaker {
   private completeMatch(result: MatchResult): void {
     this.cleanupSubscriptions();
     this.state = 'matched';
-    this.statusText = 'Eşleşme tamamlandı!';
+    this.statusKey = 'matched';
+    this.statusText = 'Matched!';
     this.emit();
     this.onMatched(result);
   }
@@ -438,7 +456,8 @@ export class RandomMatchmaker {
     this.pendingPeerPubkey = null;
     this.startedAt = 0;
     this.state = 'idle';
-    this.statusText = 'Hazır';
+    this.statusKey = 'idle';
+    this.statusText = 'Ready';
     this.emit();
   }
 }
