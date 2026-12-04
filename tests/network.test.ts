@@ -507,6 +507,12 @@ describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => 
     expect(tracksA[0].stopped).toBe(true);
     await waitFor(() => voiceB.getSnapshot().participants.filter((p) => !p.isSelf).length === 0);
 
+    // Ghost voice peer eviction: if voiceB disappears silently without sending leave, sweepTimers evicts after 15s
+    expect(roomA.getSnapshot().voicePeers).toHaveLength(1);
+    const vpLastSeen = roomA.getSnapshot().voicePeers[0].lastSeen;
+    roomA.sweepTimers(vpLastSeen + 16_000);
+    expect(roomA.getSnapshot().voicePeers).toHaveLength(0);
+
     voiceB.destroy();
     expect(tracksB[0].stopped).toBe(true);
     roomA.destroy();

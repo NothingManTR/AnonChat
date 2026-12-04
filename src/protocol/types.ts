@@ -49,6 +49,7 @@ export interface TypingWireMessage {
 export interface PresenceWireMessage {
   type: 'presence';
   senderName: string;
+  inVoice?: boolean;
   ts: number;
 }
 
@@ -242,6 +243,7 @@ export function parseWireMessage(raw: unknown): WireMessage | null {
       return {
         type: 'presence',
         senderName: sanitizeNickname(raw.senderName),
+        inVoice: typeof raw.inVoice === 'boolean' ? raw.inVoice : undefined,
         ts: raw.ts,
       };
     }

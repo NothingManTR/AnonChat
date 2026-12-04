@@ -399,7 +399,7 @@ export function ChatView(props: ChatViewProps) {
         <div class="chat-header-actions">
           <button
             type="button"
-            class={`btn btn-sm ${voice.joined ? 'btn-live' : ''}`}
+            class={`btn btn-sm ${voice.joined || snapshot.voicePeers.length > 0 ? 'btn-live' : ''}`}
             onClick={() => setVoiceBarOpen((open) => !open)}
             title={t.voiceBtnTitle}
           >

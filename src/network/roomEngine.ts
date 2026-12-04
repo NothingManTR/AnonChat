@@ -93,6 +93,8 @@ export interface RoomEngineConfig {
   chunkDelayMs?: number;
   presenceIntervalMs?: number;
   peerTimeoutMs?: number;
+  voiceHeartbeatIntervalMs?: number;
+  voicePeerTimeoutMs?: number;
   ttlSweepIntervalMs?: number;
   onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
   onPeerJoined?: (peerName: string, pubkey: string) => void;
@@ -131,6 +133,7 @@ export class RoomEngine {
   private nickname: string;
   private readonly chunkDelayMs: number;
   private readonly peerTimeoutMs: number;
+  private readonly voicePeerTimeoutMs: number;
   private readonly onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
   private readonly onPeerJoined?: (peerName: string, pubkey: string) => void;
   private readonly formatJoinNotice: (senderName: string) => string;
@@ -156,6 +159,7 @@ export class RoomEngine {
   private unsubscribeRelay: (() => void) | null = null;
   private unsubscribePublicHistory: (() => void) | null = null;
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
+  private voiceHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private lastTypingSentAt = 0;
   private peerLeft = false;
@@ -168,7 +172,8 @@ export class RoomEngine {
     this.label = config.label;
     this.nickname = sanitizeNickname(config.nickname);
     this.chunkDelayMs = config.chunkDelayMs ?? 60;
-    this.peerTimeoutMs = config.peerTimeoutMs ?? 40_000;
+    this.peerTimeoutMs = config.peerTimeoutMs ?? 35_000;
+    this.voicePeerTimeoutMs = config.voicePeerTimeoutMs ?? 15_000;
     this.onHandshakeAck = config.onHandshakeAck;
     this.onPeerJoined = config.onPeerJoined;
     this.formatJoinNotice = config.formatJoinNotice ?? ((name) => `${name} joined the room.`);
@@ -177,17 +182,22 @@ export class RoomEngine {
       ((isRandom, name) =>
         isRandom ? `${name} left the chat. You can match with someone new.` : `${name} left the room.`);
 
-    const presenceIntervalMs = config.presenceIntervalMs ?? 15_000;
+    const presenceIntervalMs = config.presenceIntervalMs ?? 12_000;
+    const voiceHeartbeatIntervalMs = config.voiceHeartbeatIntervalMs ?? 6_000;
     const ttlSweepIntervalMs = config.ttlSweepIntervalMs ?? 1000;
 
-    this.start(presenceIntervalMs, ttlSweepIntervalMs);
+    this.start(presenceIntervalMs, voiceHeartbeatIntervalMs, ttlSweepIntervalMs);
   }
 
   private aadFor(pubkey: string, kind: number = NOSTR_KIND_ROOM): string {
     return `${this.material.roomTag}:${pubkey}:${kind}`;
   }
 
-  private start(presenceIntervalMs: number, ttlSweepIntervalMs: number): void {
+  private start(
+    presenceIntervalMs: number,
+    voiceHeartbeatIntervalMs: number,
+    ttlSweepIntervalMs: number
+  ): void {
     this.unsubscribeRelay = this.transport.subscribe(
       {
         kinds: [NOSTR_KIND_ROOM],
@@ -215,22 +225,35 @@ export class RoomEngine {
     }
 
     // Announce presence right away and periodically; also keep a fresh pre-signed leave event in RAM
-    void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+    void this.sendWire({
+      type: 'presence',
+      senderName: this.nickname,
+      inVoice: this.localVoiceActive,
+      ts: Date.now(),
+    });
     void this.refreshPreparedLeaveEvent();
     this.presenceTimer = setInterval(() => {
       if (this.destroyed) return;
-      void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+      void this.sendWire({
+        type: 'presence',
+        senderName: this.nickname,
+        inVoice: this.localVoiceActive,
+        ts: Date.now(),
+      });
       void this.refreshPreparedLeaveEvent();
-      if (this.localVoiceActive) {
-        void this.sendWire({
-          type: 'voice_state',
-          active: true,
-          muted: this.localVoiceMuted,
-          senderName: this.nickname,
-          ts: Date.now(),
-        });
-      }
     }, presenceIntervalMs);
+
+    // Dedicated fast voice heartbeat (6s) so ghost voice indicators expire rapidly (15s)
+    this.voiceHeartbeatTimer = setInterval(() => {
+      if (this.destroyed || !this.localVoiceActive) return;
+      void this.sendWire({
+        type: 'voice_state',
+        active: true,
+        muted: this.localVoiceMuted,
+        senderName: this.nickname,
+        ts: Date.now(),
+      });
+    }, voiceHeartbeatIntervalMs);
 
     this.sweepTimer = setInterval(() => {
       if (this.destroyed) return;
@@ -244,6 +267,12 @@ export class RoomEngine {
 
   get currentNickname(): string {
     return this.nickname;
+  }
+
+  evictVoicePeer(pubkey: string): void {
+    if (this.voicePeers.delete(pubkey)) {
+      this.emit();
+    }
   }
 
   registerVoiceHandlers(handlers: VoiceSignalHandlers | null): void {
@@ -582,9 +611,18 @@ export class RoomEngine {
         const isFirstEver = !this.seenEverPeers.has(ev.pubkey);
         this.seenEverPeers.add(ev.pubkey);
         this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        // Immediately clear ghost voice status if peer's presence says they are no longer in voice
+        if (msg.inVoice === false && this.voicePeers.delete(ev.pubkey)) {
+          this.voiceHandlers?.onVoiceState(ev.pubkey, msg.senderName, false, false);
+        }
         if (!existed) {
           // Reply with our own presence (and voice state if active) so newly joined peer immediately sees us
-          void this.sendWire({ type: 'presence', senderName: this.nickname, ts: now });
+          void this.sendWire({
+            type: 'presence',
+            senderName: this.nickname,
+            inVoice: this.localVoiceActive,
+            ts: now,
+          });
           if (this.localVoiceActive) {
             void this.sendWire({
               type: 'voice_state',
@@ -670,6 +708,8 @@ export class RoomEngine {
       }
 
       case 'voice_state': {
+        // Reject stale voice_state events (>20s old) so delayed relay frames never create ghost voice peers
+        if (Math.abs(nowSec - ev.created_at) > 20) return;
         this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
         if (msg.active) {
           this.voicePeers.set(ev.pubkey, {
@@ -788,7 +828,7 @@ export class RoomEngine {
       }
     }
     for (const [pk, vp] of this.voicePeers) {
-      if (now - vp.lastSeen > this.peerTimeoutMs) {
+      if (now - vp.lastSeen > this.voicePeerTimeoutMs) {
         this.voicePeers.delete(pk);
         this.voiceHandlers?.onVoiceState(pk, vp.name, false, false);
         changed = true;
@@ -831,6 +871,10 @@ export class RoomEngine {
     if (this.presenceTimer) {
       clearInterval(this.presenceTimer);
       this.presenceTimer = null;
+    }
+    if (this.voiceHeartbeatTimer) {
+      clearInterval(this.voiceHeartbeatTimer);
+      this.voiceHeartbeatTimer = null;
     }
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);

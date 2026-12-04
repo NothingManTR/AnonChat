@@ -1637,6 +1637,30 @@ textarea {
     line-height: 1.35;
   }
 
+  /* Compact single-row mobile Voice Bar */
+  .voice-bar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .voice-bar-top {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .voice-participants {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    min-width: 0;
+    flex: 1;
+    scrollbar-width: none;
+  }
+  .voice-participants::-webkit-scrollbar {
+    display: none;
+  }
+  .voice-controls {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
   .chat-messages {
     padding: 12px 12px;
     gap: 10px;

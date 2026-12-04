@@ -342,11 +342,26 @@ export class VoiceEngine {
 
     pc.onconnectionstatechange = () => {
       const st = pc.connectionState;
-      if (st === 'connected') entry.state = 'connected';
-      else if (st === 'failed') entry.state = 'failed';
-      else if (st === 'disconnected' || st === 'closed') entry.state = 'disconnected';
-      else entry.state = 'connecting';
-      this.emit();
+      if (st === 'connected') {
+        entry.state = 'connected';
+        this.emit();
+      } else if (st === 'failed' || st === 'closed') {
+        this.closePeer(pubkey);
+        this.room.evictVoicePeer(pubkey);
+      } else if (st === 'disconnected') {
+        entry.state = 'disconnected';
+        this.emit();
+        setTimeout(() => {
+          const cur = this.peers.get(pubkey);
+          if (cur && cur.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+            this.closePeer(pubkey);
+            this.room.evictVoicePeer(pubkey);
+          }
+        }, 5000);
+      } else {
+        entry.state = 'connecting';
+        this.emit();
+      }
     };
 
     this.peers.set(pubkey, entry);
