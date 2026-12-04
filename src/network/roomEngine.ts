@@ -1,0 +1,608 @@
+import { decryptJson, encryptJson, type RoomKeyMaterial } from '../crypto/e2ee';
+import { randomId } from '../crypto/encoding';
+import { FileReassembler, type PreparedFile } from '../protocol/media';
+import {
+  EVENT_TIME_SKEW_SEC,
+  NOSTR_KIND_ROOM,
+  parseWireMessage,
+  sanitizeNickname,
+  type RoomMode,
+  type TtlOption,
+  type WireMessage,
+} from '../protocol/types';
+import type { RelayTransport, SignedNostrEvent } from './transport';
+
+export interface AttachmentData {
+  fileId: string;
+  name: string;
+  mime: string;
+  size: number;
+  isImage: boolean;
+  exifStripped: boolean;
+  objectUrl: string | null;
+  bytes: Uint8Array;
+}
+
+export interface ChatMessage {
+  id: string;
+  kind: 'text' | 'file' | 'system';
+  senderPubkey: string;
+  senderName: string;
+  isSelf: boolean;
+  text: string;
+  attachment?: AttachmentData;
+  ts: number;
+  ttl: TtlOption;
+  expiresAt: number | null;
+}
+
+export interface PeerInfo {
+  pubkey: string;
+  name: string;
+  lastSeen: number;
+}
+
+export interface IncomingTransferProgress {
+  fileId: string;
+  name: string;
+  senderName: string;
+  progress: number;
+}
+
+export interface RoomSnapshot {
+  mode: RoomMode;
+  label: string;
+  sasDisplay: string;
+  sasEmojis: string[];
+  sasHex: string;
+  roomTagShort: string;
+  messages: ChatMessage[];
+  peers: PeerInfo[];
+  typingNames: string[];
+  incomingTransfers: IncomingTransferProgress[];
+  peerLeft: boolean;
+}
+
+export interface RoomEngineConfig {
+  transport: RelayTransport;
+  material: RoomKeyMaterial;
+  mode: RoomMode;
+  label: string;
+  nickname: string;
+  chunkDelayMs?: number;
+  presenceIntervalMs?: number;
+  peerTimeoutMs?: number;
+  ttlSweepIntervalMs?: number;
+  onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
+}
+
+const MAX_MESSAGES_IN_RAM = 300;
+const TYPING_TIMEOUT_MS = 4500;
+
+function createBlobUrlSafe(bytes: Uint8Array, mime: string): string | null {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Blob === 'undefined') {
+    return null;
+  }
+  const owned = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  owned.set(bytes);
+  return URL.createObjectURL(new Blob([owned], { type: mime }));
+}
+
+function revokeBlobUrlSafe(url: string | null | undefined): void {
+  if (!url) return;
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export class RoomEngine {
+  private readonly transport: RelayTransport;
+  private readonly material: RoomKeyMaterial;
+  private readonly mode: RoomMode;
+  private readonly label: string;
+  private nickname: string;
+  private readonly chunkDelayMs: number;
+  private readonly peerTimeoutMs: number;
+  private readonly onHandshakeAck?: (matchId: string, senderPubkey: string, senderName: string) => void;
+
+  private readonly reassembler = new FileReassembler();
+  private readonly messages: ChatMessage[] = [];
+  private readonly seenMessageIds = new Set<string>();
+  private readonly peers = new Map<string, PeerInfo>();
+  private readonly typingPeers = new Map<string, { name: string; until: number }>();
+  private readonly incomingTransfers = new Map<string, IncomingTransferProgress>();
+  private readonly listeners = new Set<(snapshot: RoomSnapshot) => void>();
+
+  private unsubscribeRelay: (() => void) | null = null;
+  private presenceTimer: ReturnType<typeof setInterval> | null = null;
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private lastTypingSentAt = 0;
+  private peerLeft = false;
+  private destroyed = false;
+
+  constructor(config: RoomEngineConfig) {
+    this.transport = config.transport;
+    this.material = config.material;
+    this.mode = config.mode;
+    this.label = config.label;
+    this.nickname = sanitizeNickname(config.nickname);
+    this.chunkDelayMs = config.chunkDelayMs ?? 60;
+    this.peerTimeoutMs = config.peerTimeoutMs ?? 40_000;
+    this.onHandshakeAck = config.onHandshakeAck;
+
+    const presenceIntervalMs = config.presenceIntervalMs ?? 15_000;
+    const ttlSweepIntervalMs = config.ttlSweepIntervalMs ?? 1000;
+
+    this.start(presenceIntervalMs, ttlSweepIntervalMs);
+  }
+
+  private aadFor(pubkey: string): string {
+    return `${this.material.roomTag}:${pubkey}:${NOSTR_KIND_ROOM}`;
+  }
+
+  private start(presenceIntervalMs: number, ttlSweepIntervalMs: number): void {
+    this.unsubscribeRelay = this.transport.subscribe(
+      {
+        kinds: [NOSTR_KIND_ROOM],
+        '#t': [this.material.roomTag],
+      },
+      (ev) => {
+        void this.handleIncomingEvent(ev);
+      }
+    );
+
+    // Announce presence right away and periodically
+    void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+    this.presenceTimer = setInterval(() => {
+      if (this.destroyed) return;
+      void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+    }, presenceIntervalMs);
+
+    this.sweepTimer = setInterval(() => {
+      if (this.destroyed) return;
+      this.sweepTimers();
+    }, ttlSweepIntervalMs);
+  }
+
+  setNickname(raw: string): void {
+    this.nickname = sanitizeNickname(raw);
+    if (!this.destroyed) {
+      void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+    }
+  }
+
+  onChange(listener: (snapshot: RoomSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  getSnapshot(): RoomSnapshot {
+    const now = Date.now();
+    const typingNames: string[] = [];
+    for (const [pk, info] of this.typingPeers) {
+      if (info.until > now) {
+        typingNames.push(info.name);
+      } else {
+        this.typingPeers.delete(pk);
+      }
+    }
+
+    return {
+      mode: this.mode,
+      label: this.label,
+      sasDisplay: this.material.sas.display,
+      sasEmojis: [...this.material.sas.emojis],
+      sasHex: this.material.sas.hex,
+      roomTagShort: this.material.roomTag.slice(0, 10),
+      messages: [...this.messages],
+      peers: Array.from(this.peers.values()),
+      typingNames,
+      incomingTransfers: Array.from(this.incomingTransfers.values()),
+      peerLeft: this.peerLeft,
+    };
+  }
+
+  private emit(): void {
+    if (this.destroyed) return;
+    const snap = this.getSnapshot();
+    for (const listener of this.listeners) {
+      try {
+        listener(snap);
+      } catch {
+        // isolate UI errors
+      }
+    }
+  }
+
+  private pushMessage(msg: ChatMessage): void {
+    if (this.seenMessageIds.has(msg.id)) return;
+    this.seenMessageIds.add(msg.id);
+    this.messages.push(msg);
+
+    while (this.messages.length > MAX_MESSAGES_IN_RAM) {
+      const evicted = this.messages.shift();
+      if (evicted?.attachment) {
+        revokeBlobUrlSafe(evicted.attachment.objectUrl);
+        evicted.attachment.bytes.fill(0);
+      }
+    }
+    this.emit();
+  }
+
+  addSystemNotice(text: string): void {
+    this.pushMessage({
+      id: `sys_${randomId(8)}`,
+      kind: 'system',
+      senderPubkey: 'system',
+      senderName: 'Sistem',
+      isSelf: false,
+      text,
+      ts: Date.now(),
+      ttl: 0,
+      expiresAt: null,
+    });
+  }
+
+  private async sendWire(payload: WireMessage): Promise<void> {
+    if (this.destroyed) return;
+    const aad = this.aadFor(this.transport.identity.publicKey);
+    const encrypted = await encryptJson(this.material.encKey, payload, aad);
+    await this.transport.publish(NOSTR_KIND_ROOM, [['t', this.material.roomTag]], encrypted);
+  }
+
+  async sendText(rawText: string, ttl: TtlOption = 0): Promise<void> {
+    const text = rawText.trim();
+    if (!text || this.destroyed) return;
+    const now = Date.now();
+    const id = randomId(12);
+
+    this.pushMessage({
+      id,
+      kind: 'text',
+      senderPubkey: this.transport.identity.publicKey,
+      senderName: this.nickname,
+      isSelf: true,
+      text,
+      ts: now,
+      ttl,
+      expiresAt: ttl > 0 ? now + ttl * 1000 : null,
+    });
+
+    await this.sendWire({
+      type: 'chat',
+      id,
+      text,
+      senderName: this.nickname,
+      ttl,
+      ts: now,
+    });
+  }
+
+  async sendFile(prepared: PreparedFile, ttl: TtlOption = 0): Promise<void> {
+    if (this.destroyed) return;
+    const now = Date.now();
+    const id = randomId(12);
+    const fileId = randomId(10);
+    const isImage = prepared.mime.startsWith('image/');
+
+    const copyBytes = new Uint8Array(new ArrayBuffer(prepared.bytes.byteLength));
+    copyBytes.set(prepared.bytes);
+    const objectUrl = createBlobUrlSafe(copyBytes, prepared.mime);
+
+    this.pushMessage({
+      id,
+      kind: 'file',
+      senderPubkey: this.transport.identity.publicKey,
+      senderName: this.nickname,
+      isSelf: true,
+      text: prepared.name,
+      attachment: {
+        fileId,
+        name: prepared.name,
+        mime: prepared.mime,
+        size: prepared.bytes.byteLength,
+        isImage,
+        exifStripped: prepared.exifStripped,
+        objectUrl,
+        bytes: copyBytes,
+      },
+      ts: now,
+      ttl,
+      expiresAt: ttl > 0 ? now + ttl * 1000 : null,
+    });
+
+    await this.sendWire({
+      type: 'file_meta',
+      id,
+      fileId,
+      name: prepared.name,
+      mime: prepared.mime,
+      totalSize: prepared.bytes.byteLength,
+      totalChunks: prepared.chunks.length,
+      sha256: prepared.sha256,
+      exifStripped: prepared.exifStripped,
+      senderName: this.nickname,
+      ttl,
+      ts: now,
+    });
+
+    for (let i = 0; i < prepared.chunks.length; i++) {
+      if (this.destroyed) break;
+      await this.sendWire({
+        type: 'file_chunk',
+        fileId,
+        index: i,
+        data: prepared.chunks[i],
+        ts: Date.now(),
+      });
+      if (this.chunkDelayMs > 0 && i < prepared.chunks.length - 1) {
+        await new Promise((r) => setTimeout(r, this.chunkDelayMs));
+      }
+    }
+  }
+
+  sendTyping(isTyping: boolean): void {
+    if (this.destroyed) return;
+    const now = Date.now();
+    if (isTyping && now - this.lastTypingSentAt < 2000) return;
+    this.lastTypingSentAt = now;
+    void this.sendWire({
+      type: 'typing',
+      senderName: this.nickname,
+      isTyping,
+      ts: now,
+    });
+  }
+
+  async sendHandshakeAck(matchId: string): Promise<void> {
+    if (this.destroyed) return;
+    await this.sendWire({
+      type: 'handshake_ack',
+      matchId,
+      senderName: this.nickname,
+      ts: Date.now(),
+    });
+  }
+
+  private async handleIncomingEvent(ev: SignedNostrEvent): Promise<void> {
+    if (this.destroyed) return;
+    if (ev.pubkey === this.transport.identity.publicKey) return;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (Math.abs(nowSec - ev.created_at) > EVENT_TIME_SKEW_SEC) return;
+
+    let decoded: unknown;
+    try {
+      decoded = await decryptJson(this.material.encKey, ev.content, this.aadFor(ev.pubkey));
+    } catch {
+      // Event either belongs to a different passphrase or tampered AAD — silently drop
+      return;
+    }
+
+    const msg = parseWireMessage(decoded);
+    if (!msg) return;
+
+    const now = Date.now();
+
+    switch (msg.type) {
+      case 'presence': {
+        const existed = this.peers.has(ev.pubkey);
+        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        if (!existed) {
+          // Reply with our own presence so newly joined peer immediately sees us
+          void this.sendWire({ type: 'presence', senderName: this.nickname, ts: now });
+        }
+        this.emit();
+        break;
+      }
+
+      case 'leave': {
+        this.peers.delete(ev.pubkey);
+        this.typingPeers.delete(ev.pubkey);
+        if (this.mode === 'random') {
+          this.peerLeft = true;
+          this.addSystemNotice(`${msg.senderName} sohbetten ayrıldı. Yeni biriyle eşleşebilirsin.`);
+        } else {
+          this.addSystemNotice(`${msg.senderName} odadan ayrıldı.`);
+        }
+        this.emit();
+        break;
+      }
+
+      case 'typing': {
+        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        if (msg.isTyping) {
+          this.typingPeers.set(ev.pubkey, { name: msg.senderName, until: now + TYPING_TIMEOUT_MS });
+        } else {
+          this.typingPeers.delete(ev.pubkey);
+        }
+        this.emit();
+        break;
+      }
+
+      case 'handshake_ack': {
+        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        this.onHandshakeAck?.(msg.matchId, ev.pubkey, msg.senderName);
+        this.emit();
+        break;
+      }
+
+      case 'chat': {
+        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        this.typingPeers.delete(ev.pubkey);
+        this.pushMessage({
+          id: msg.id,
+          kind: 'text',
+          senderPubkey: ev.pubkey,
+          senderName: msg.senderName,
+          isSelf: false,
+          text: msg.text,
+          ts: now,
+          ttl: msg.ttl,
+          expiresAt: msg.ttl > 0 ? now + msg.ttl * 1000 : null,
+        });
+        break;
+      }
+
+      case 'file_meta': {
+        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        this.incomingTransfers.set(msg.fileId, {
+          fileId: msg.fileId,
+          name: msg.name,
+          senderName: msg.senderName,
+          progress: 0,
+        });
+        this.emit();
+        try {
+          const res = await this.reassembler.addMeta(ev.pubkey, msg, now);
+          this.handleReassemblyResult(msg.fileId, res);
+        } catch {
+          this.incomingTransfers.delete(msg.fileId);
+          this.emit();
+        }
+        break;
+      }
+
+      case 'file_chunk': {
+        try {
+          const res = await this.reassembler.addChunk(ev.pubkey, msg, now);
+          this.handleReassemblyResult(msg.fileId, res);
+        } catch {
+          this.incomingTransfers.delete(msg.fileId);
+          this.emit();
+        }
+        break;
+      }
+    }
+  }
+
+  private handleReassemblyResult(
+    fileId: string,
+    res: { progress: number; completed: { meta: Extract<WireMessage, { type: 'file_meta' }>; senderPubkey: string; bytes: Uint8Array } | null }
+  ): void {
+    if (res.completed) {
+      this.incomingTransfers.delete(fileId);
+      const { meta, senderPubkey, bytes } = res.completed;
+      const now = Date.now();
+      const objectUrl = createBlobUrlSafe(bytes, meta.mime);
+      this.pushMessage({
+        id: meta.id,
+        kind: 'file',
+        senderPubkey,
+        senderName: meta.senderName,
+        isSelf: false,
+        text: meta.name,
+        attachment: {
+          fileId: meta.fileId,
+          name: meta.name,
+          mime: meta.mime,
+          size: bytes.byteLength,
+          isImage: meta.mime.startsWith('image/'),
+          exifStripped: meta.exifStripped,
+          objectUrl,
+          bytes,
+        },
+        ts: now,
+        ttl: meta.ttl,
+        expiresAt: meta.ttl > 0 ? now + meta.ttl * 1000 : null,
+      });
+    } else {
+      const existing = this.incomingTransfers.get(fileId);
+      if (existing) {
+        existing.progress = res.progress;
+        this.emit();
+      }
+    }
+  }
+
+  sweepTimers(now = Date.now()): void {
+    let changed = false;
+
+    // 1. Purge expired TTL messages & revoke their RAM blob URLs
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.expiresAt !== null && now >= m.expiresAt) {
+        if (m.attachment) {
+          revokeBlobUrlSafe(m.attachment.objectUrl);
+          m.attachment.bytes.fill(0);
+        }
+        this.messages.splice(i, 1);
+        changed = true;
+      }
+    }
+
+    // 2. Evict stale peers
+    for (const [pk, peer] of this.peers) {
+      if (now - peer.lastSeen > this.peerTimeoutMs) {
+        this.peers.delete(pk);
+        changed = true;
+      }
+    }
+
+    // 3. Evict stale typing indicators
+    for (const [pk, typing] of this.typingPeers) {
+      if (now >= typing.until) {
+        this.typingPeers.delete(pk);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      this.emit();
+    }
+  }
+
+  async leave(notifyPeers = true): Promise<void> {
+    if (this.destroyed) return;
+    if (notifyPeers) {
+      try {
+        await this.sendWire({ type: 'leave', senderName: this.nickname, ts: Date.now() });
+      } catch {
+        // best-effort leave notification
+      }
+    }
+    this.destroy();
+  }
+
+  /**
+   * Immediately purges all RAM messages, binary buffers, blob URLs, and timers without leaving any trace.
+   */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    if (this.presenceTimer) {
+      clearInterval(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+    if (this.unsubscribeRelay) {
+      this.unsubscribeRelay();
+      this.unsubscribeRelay = null;
+    }
+
+    for (const m of this.messages) {
+      if (m.attachment) {
+        revokeBlobUrlSafe(m.attachment.objectUrl);
+        m.attachment.bytes.fill(0);
+      }
+    }
+    this.messages.length = 0;
+    this.seenMessageIds.clear();
+    this.peers.clear();
+    this.typingPeers.clear();
+    this.incomingTransfers.clear();
+    this.reassembler.clear();
+    this.listeners.clear();
+  }
+}
