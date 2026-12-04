@@ -101,8 +101,8 @@ class MockRelayClient implements RelayTransport {
   subscribe(filter: NostrFilter, onEvent: (ev: SignedNostrEvent) => void): () => void {
     return this.hub.subscribe(filter, onEvent);
   }
-  async publish(kind: number, tags: string[][], content: string): Promise<SignedNostrEvent> {
-    const ev = finalizeEvent(
+  prepareSignedEvent(kind: number, tags: string[][], content: string): SignedNostrEvent {
+    return finalizeEvent(
       {
         kind,
         created_at: Math.floor(Date.now() / 1000),
@@ -111,6 +111,12 @@ class MockRelayClient implements RelayTransport {
       },
       this._identity.secretKey
     ) as SignedNostrEvent;
+  }
+  publishPreparedSync(signed: SignedNostrEvent): void {
+    this.hub.broadcast(signed);
+  }
+  async publish(kind: number, tags: string[][], content: string): Promise<SignedNostrEvent> {
+    const ev = this.prepareSignedEvent(kind, tags, content);
     this.hub.broadcast(ev);
     return ev;
   }
@@ -186,6 +192,13 @@ describe('RoomEngine End-to-End Integration (Mock Ephemeral Relay)', () => {
     expect(msg.expiresAt).not.toBeNull();
     bob.sweepTimers(msg.expiresAt! + 1);
     expect(bob.getSnapshot().messages.some((m) => m.id === msg.id)).toBe(false);
+
+    // Synchronous pre-signed leave (simulating browser Back / pagehide / tab close)
+    alice.sendLeaveSync();
+    await waitFor(() =>
+      bob.getSnapshot().messages.some((m) => m.kind === 'system' && m.text.includes('Alice'))
+    );
+    expect(bob.getSnapshot().peers.some((p) => p.name === 'Alice')).toBe(false);
 
     alice.destroy();
     bob.destroy();

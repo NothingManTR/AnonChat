@@ -1,6 +1,7 @@
 import { decryptJson, encryptJson, type RoomKeyMaterial } from '../crypto/e2ee';
 import { randomId } from '../crypto/encoding';
 import { FileReassembler, type PreparedFile } from '../protocol/media';
+import { IncomingRateLimiter } from '../protocol/spamGuard';
 import {
   EVENT_TIME_SKEW_SEC,
   NOSTR_KIND_PUBLIC_CHAT,
@@ -129,6 +130,7 @@ export class RoomEngine {
   private readonly formatLeaveNotice: (isRandom: boolean, senderName: string) => string;
 
   private readonly reassembler = new FileReassembler();
+  private readonly incomingLimiter = new IncomingRateLimiter(10_000, 8);
   private readonly messages: ChatMessage[] = [];
   private readonly seenMessageIds = new Set<string>();
   private readonly peers = new Map<string, PeerInfo>();
@@ -140,6 +142,8 @@ export class RoomEngine {
   private voiceHandlers: VoiceSignalHandlers | null = null;
   private localVoiceActive = false;
   private localVoiceMuted = false;
+  private preparedLeaveEvent: SignedNostrEvent | null = null;
+  private leaveSent = false;
 
   private unsubscribeRelay: (() => void) | null = null;
   private unsubscribePublicHistory: (() => void) | null = null;
@@ -200,11 +204,13 @@ export class RoomEngine {
       );
     }
 
-    // Announce presence right away and periodically
+    // Announce presence right away and periodically; also keep a fresh pre-signed leave event in RAM
     void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+    void this.refreshPreparedLeaveEvent();
     this.presenceTimer = setInterval(() => {
       if (this.destroyed) return;
       void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+      void this.refreshPreparedLeaveEvent();
       if (this.localVoiceActive) {
         void this.sendWire({
           type: 'voice_state',
@@ -263,10 +269,46 @@ export class RoomEngine {
     });
   }
 
+  private async refreshPreparedLeaveEvent(): Promise<void> {
+    if (this.destroyed) return;
+    try {
+      const payload: WireMessage = {
+        type: 'leave',
+        senderName: this.nickname,
+        ts: Date.now(),
+      };
+      const aad = this.aadFor(this.transport.identity.publicKey, NOSTR_KIND_ROOM);
+      const encrypted = await encryptJson(this.material.encKey, payload, aad);
+      if (this.destroyed) return;
+      this.preparedLeaveEvent = this.transport.prepareSignedEvent(
+        NOSTR_KIND_ROOM,
+        [['t', this.material.roomTag]],
+        encrypted
+      );
+    } catch {
+      // ignore if destroyed mid-encryption
+    }
+  }
+
+  /**
+   * Synchronously sends the pre-encrypted, pre-signed leave event over open WebSockets.
+   * Guarantees peers see "<name> left the room" even on browser Back button or tab close.
+   */
+  sendLeaveSync(): void {
+    if (this.leaveSent || !this.preparedLeaveEvent) return;
+    this.leaveSent = true;
+    try {
+      this.transport.publishPreparedSync(this.preparedLeaveEvent);
+    } catch {
+      // best-effort synchronous leave
+    }
+  }
+
   setNickname(raw: string): void {
     this.nickname = sanitizeNickname(raw);
     if (!this.destroyed) {
       void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+      void this.refreshPreparedLeaveEvent();
     }
   }
 
@@ -578,6 +620,11 @@ export class RoomEngine {
         if (expiresAt !== null && now >= expiresAt) {
           return;
         }
+        // Apply defensive incoming rate limit to live messages (never throttle legitimate 5-min history backfill)
+        const isLiveEvent = !isPublicHistoryEvent || now - eventMs < 15_000;
+        if (isLiveEvent && !this.incomingLimiter.allow(ev.pubkey, now)) {
+          return;
+        }
         if (!isPublicHistoryEvent || now - eventMs < this.peerTimeoutMs) {
           this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: eventMs });
         }
@@ -737,7 +784,8 @@ export class RoomEngine {
 
   async leave(notifyPeers = true): Promise<void> {
     if (this.destroyed) return;
-    if (notifyPeers) {
+    if (notifyPeers && !this.leaveSent) {
+      this.leaveSent = true;
       try {
         await this.sendWire({ type: 'leave', senderName: this.nickname, ts: Date.now() });
       } catch {
@@ -784,6 +832,8 @@ export class RoomEngine {
     this.typingPeers.clear();
     this.incomingTransfers.clear();
     this.reassembler.clear();
+    this.incomingLimiter.clear();
+    this.preparedLeaveEvent = null;
     this.voiceHandlers = null;
     this.localVoiceActive = false;
     this.localVoiceMuted = false;

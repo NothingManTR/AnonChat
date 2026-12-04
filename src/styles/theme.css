@@ -1039,6 +1039,67 @@ textarea {
   min-height: 20px;
 }
 
+/* Private Sender-Only Spam Notice */
+.spam-banner {
+  margin: 0 16px 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--danger-border);
+  border-left: 2px solid var(--danger);
+  background: var(--danger-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.spam-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.spam-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fecaca;
+}
+
+.spam-only-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--danger-border);
+  background: rgba(9, 9, 11, 0.55);
+  color: #fca5a5;
+}
+
+.spam-banner-msg {
+  font-size: 12px;
+  color: #fecaca;
+  opacity: 0.9;
+}
+
+.spam-countdown {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fecaca;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--danger-border);
+  background: rgba(9, 9, 11, 0.5);
+}
+
 /* Composer */
 .composer {
   padding: 10px 16px 14px;

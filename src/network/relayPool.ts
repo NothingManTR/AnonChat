@@ -315,12 +315,8 @@ export class NostrRelayPool implements RelayTransport {
     };
   }
 
-  async publish(kind: number, tags: string[][], content: string): Promise<SignedNostrEvent> {
-    if (!this.active) {
-      this.connect();
-    }
-
-    const signed = finalizeEvent(
+  prepareSignedEvent(kind: number, tags: string[][], content: string): SignedNostrEvent {
+    return finalizeEvent(
       {
         kind,
         created_at: Math.floor(Date.now() / 1000),
@@ -329,7 +325,24 @@ export class NostrRelayPool implements RelayTransport {
       },
       this._identity.secretKey
     ) as SignedNostrEvent;
+  }
 
+  /**
+   * Synchronously sends a pre-signed event over every open WebSocket.
+   * Used during pagehide/beforeunload when async Web Crypto calls cannot complete.
+   */
+  publishPreparedSync(signed: SignedNostrEvent): void {
+    for (const slot of this.relays.values()) {
+      this.sendRaw(slot.ws, ['EVENT', signed]);
+    }
+  }
+
+  async publish(kind: number, tags: string[][], content: string): Promise<SignedNostrEvent> {
+    if (!this.active) {
+      this.connect();
+    }
+
+    const signed = this.prepareSignedEvent(kind, tags, content);
     this.pendingPublishTimestamps.set(signed.id, Date.now());
     setTimeout(() => this.pendingPublishTimestamps.delete(signed.id), 10_000);
 

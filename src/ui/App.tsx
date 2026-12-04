@@ -71,6 +71,9 @@ export function App() {
   tRef.current = t;
 
   const [view, setView] = useState<ActiveView>('landing');
+  const viewRef = useRef<ActiveView>('landing');
+  viewRef.current = view;
+  const pushedHistoryRef = useRef<boolean>(false);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [nickname, setNickname] = useState<string>(() => generateRandomNickname(DEFAULT_LOCALE));
   const [relayStatuses, setRelayStatuses] = useState<RelayStatus[]>(() =>
@@ -221,7 +224,12 @@ export function App() {
       const hash = buildInviteHash(rawSecret, hasPass);
       const inviteUrl = `${getBaseShareUrl()}${hash}`;
       if (updateUrlHash && typeof window !== 'undefined') {
-        window.history.replaceState(null, '', `${window.location.pathname}${hash}`);
+        if (viewRef.current === 'landing') {
+          window.history.pushState({ anonchatSession: true }, '', `${window.location.pathname}${hash}`);
+          pushedHistoryRef.current = true;
+        } else {
+          window.history.replaceState({ anonchatSession: true }, '', `${window.location.pathname}${hash}`);
+        }
       }
 
       await mountRoom(
@@ -284,7 +292,12 @@ export function App() {
       const hash = `#pub=${encodeURIComponent(slug)}`;
       const inviteUrl = `${getBaseShareUrl()}${hash}`;
       if (typeof window !== 'undefined') {
-        window.history.replaceState(null, '', `${window.location.pathname}${hash}`);
+        if (viewRef.current === 'landing') {
+          window.history.pushState({ anonchatSession: true }, '', `${window.location.pathname}${hash}`);
+          pushedHistoryRef.current = true;
+        } else {
+          window.history.replaceState({ anonchatSession: true }, '', `${window.location.pathname}${hash}`);
+        }
       }
 
       await mountRoom(
@@ -308,8 +321,13 @@ export function App() {
       await teardownRoom(true);
       teardownMatchmaker();
 
-      if (typeof window !== 'undefined' && window.location.hash) {
-        window.history.replaceState(null, '', window.location.pathname);
+      if (typeof window !== 'undefined') {
+        if (viewRef.current === 'landing') {
+          window.history.pushState({ anonchatSession: true }, '', `${window.location.pathname}#match`);
+          pushedHistoryRef.current = true;
+        } else {
+          window.history.replaceState({ anonchatSession: true }, '', `${window.location.pathname}#match`);
+        }
       }
 
       const pool = poolRef.current!;
@@ -341,17 +359,28 @@ export function App() {
     [mountRoom, nickname, teardownMatchmaker, teardownRoom]
   );
 
-  const handleLeaveRoom = useCallback(async () => {
-    await teardownRoom(true);
-    teardownMatchmaker();
-    poolRef.current?.rotateIdentity();
-    sessionMetaRef.current = null;
-    if (typeof window !== 'undefined' && window.location.hash) {
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-    setModal(null);
-    setView('landing');
-  }, [teardownMatchmaker, teardownRoom]);
+  const handleLeaveRoom = useCallback(
+    async (fromPopstate = false) => {
+      engineRef.current?.sendLeaveSync();
+      await teardownRoom(true);
+      teardownMatchmaker();
+      poolRef.current?.rotateIdentity();
+      sessionMetaRef.current = null;
+      if (!fromPopstate && typeof window !== 'undefined') {
+        if (pushedHistoryRef.current) {
+          pushedHistoryRef.current = false;
+          window.history.replaceState(null, '', window.location.pathname);
+        } else if (window.location.hash) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+      } else {
+        pushedHistoryRef.current = false;
+      }
+      setModal(null);
+      setView('landing');
+    },
+    [teardownMatchmaker, teardownRoom]
+  );
 
   const handlePanicBurn = useCallback(() => {
     void teardownRoom(false);
@@ -396,16 +425,27 @@ export function App() {
     }
 
     const onUnload = () => {
+      // Synchronously broadcast pre-signed encrypted leave event before browser tears down sockets
+      engineRef.current?.sendLeaveSync();
       voiceRef.current?.destroy();
       engineRef.current?.destroy();
       matchmakerRef.current?.stop();
       pool.disconnectAll();
     };
+    const onPopState = () => {
+      if (viewRef.current === 'chat' || viewRef.current === 'searching') {
+        void handleLeaveRoom(true);
+      }
+    };
+    window.addEventListener('pagehide', onUnload);
     window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('popstate', onPopState);
 
     return () => {
       unsubStatus();
+      window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('popstate', onPopState);
       onUnload();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -3,6 +3,7 @@ import type { Locale, Translations } from '../i18n/translations';
 import type { ChatMessage, RoomSnapshot } from '../network/roomEngine';
 import type { VoiceSnapshot } from '../network/voiceEngine';
 import { prepareOutgoingFile } from '../protocol/media';
+import { SpamGuard, type SpamReason } from '../protocol/spamGuard';
 import {
   MAX_FILE_BYTES,
   MAX_MESSAGE_LENGTH,
@@ -89,16 +90,24 @@ export function ChatView(props: ChatViewProps) {
   const [isSendingFile, setIsSendingFile] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [spamNotice, setSpamNotice] = useState<{ reason: SpamReason; until: number } | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const spamGuardRef = useRef<SpamGuard>(new SpamGuard());
 
   useEffect(() => {
     setTtl(snapshot.mode === 'public' ? PUBLIC_ROOM_FIXED_TTL : 0);
-  }, [snapshot.mode]);
+    spamGuardRef.current.reset();
+    setSpamNotice(null);
+  }, [snapshot.mode, snapshot.roomTagShort]);
 
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => {
+      const ts = Date.now();
+      setNow(ts);
+      setSpamNotice((prev) => (prev && ts >= prev.until ? null : prev));
+    }, 500);
     return () => clearInterval(id);
   }, []);
 
@@ -109,10 +118,21 @@ export function ChatView(props: ChatViewProps) {
     }
   }, [snapshot.messages.length, snapshot.incomingTransfers.length]);
 
+  const spamRemainingMs = spamNotice ? Math.max(0, spamNotice.until - now) : 0;
+  const spamCooldownActive = spamRemainingMs > 0;
+  const spamRemainingSec = Math.ceil(spamRemainingMs / 1000);
+
   const handleSubmit = async (e?: Event) => {
     e?.preventDefault();
     const trimmed = text.trim();
     if (!trimmed) return;
+
+    const check = spamGuardRef.current.checkAndRecordText(trimmed);
+    if (!check.allowed && check.reason && check.retryAfterMs) {
+      setSpamNotice({ reason: check.reason, until: Date.now() + check.retryAfterMs });
+      return;
+    }
+
     setText('');
     props.onTyping(false);
     await props.onSendText(trimmed, ttl);
@@ -127,6 +147,12 @@ export function ChatView(props: ChatViewProps) {
 
   const handlePickedFile = async (file: File | null | undefined) => {
     if (!file) return;
+    const check = spamGuardRef.current.checkAndRecordFile();
+    if (!check.allowed && check.reason && check.retryAfterMs) {
+      setSpamNotice({ reason: check.reason, until: Date.now() + check.retryAfterMs });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     setIsSendingFile(true);
     try {
       if (!file.type.startsWith('image/') && file.size > MAX_FILE_BYTES) {
@@ -469,6 +495,19 @@ export function ChatView(props: ChatViewProps) {
         )}
       </div>
 
+      {spamCooldownActive && spamNotice && (
+        <div class="spam-banner" role="alert">
+          <div class="spam-banner-body">
+            <div class="spam-banner-head">
+              <span>{t.spamTitle}</span>
+              <span class="spam-only-tag">{t.spamOnlyYouTag}</span>
+            </div>
+            <div class="spam-banner-msg">{t.spamReasons[spamNotice.reason]}</div>
+          </div>
+          <span class="spam-countdown">{formatCountdown(spamRemainingMs)}</span>
+        </div>
+      )}
+
       <form class="composer" onSubmit={handleSubmit}>
         <div class="composer-toolbar">
           <div class="row">
@@ -481,7 +520,7 @@ export function ChatView(props: ChatViewProps) {
             <button
               type="button"
               class="btn btn-sm"
-              disabled={isSendingFile}
+              disabled={isSendingFile || spamCooldownActive}
               onClick={() => fileInputRef.current?.click()}
               title={t.attachTitle}
             >
@@ -535,10 +574,10 @@ export function ChatView(props: ChatViewProps) {
             type="submit"
             class="btn btn-primary"
             style={{ height: '40px', padding: '0 16px' }}
-            disabled={!text.trim()}
+            disabled={!text.trim() || spamCooldownActive}
           >
             <IconSend size={14} />
-            {t.sendBtn}
+            {spamCooldownActive ? t.spamWaitBtn(spamRemainingSec) : t.sendBtn}
           </button>
         </div>
       </form>

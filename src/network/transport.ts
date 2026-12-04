@@ -64,5 +64,7 @@ export interface RelayTransport {
   removeRelay(url: string): void;
   subscribe(filter: NostrFilter, onEvent: (ev: SignedNostrEvent) => void): () => void;
   publish(kind: number, tags: string[][], content: string): Promise<SignedNostrEvent>;
+  prepareSignedEvent(kind: number, tags: string[][], content: string): SignedNostrEvent;
+  publishPreparedSync(signed: SignedNostrEvent): void;
   disconnectAll(): void;
 }
