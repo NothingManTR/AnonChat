@@ -14,6 +14,7 @@ interface ActiveSubscription {
   id: string;
   filter: NostrFilter;
   onEvent: (ev: SignedNostrEvent) => void;
+  seenIds: Set<string>;
 }
 
 interface RelaySlot {
@@ -53,7 +54,6 @@ export class NostrRelayPool implements RelayTransport {
   private readonly relays = new Map<string, RelaySlot>();
   private readonly subscriptions = new Map<string, ActiveSubscription>();
   private readonly statusListeners = new Set<(statuses: RelayStatus[]) => void>();
-  private readonly seenEventIds = new Set<string>();
   private readonly pendingPublishTimestamps = new Map<string, number>();
   private active = false;
 
@@ -251,21 +251,21 @@ export class NostrRelayPool implements RelayTransport {
     const frameType = frame[0];
     if (frameType === 'EVENT' && typeof frame[1] === 'string' && frame[2]) {
       const subId = frame[1];
+      const sub = this.subscriptions.get(subId);
+      if (!sub) return;
+
       const ev = frame[2] as SignedNostrEvent;
       if (!ev || typeof ev.id !== 'string' || typeof ev.sig !== 'string') return;
 
-      if (this.seenEventIds.has(ev.id)) return;
+      if (sub.seenIds.has(ev.id)) return;
       try {
         if (!verifyEvent(ev)) return;
       } catch {
         return;
       }
 
-      this.rememberEventId(ev.id);
-      const sub = this.subscriptions.get(subId);
-      if (sub) {
-        sub.onEvent(ev);
-      }
+      this.rememberSubEventId(sub, ev.id);
+      sub.onEvent(ev);
     } else if (frameType === 'OK' && typeof frame[1] === 'string') {
       const evId = frame[1];
       const sentAt = this.pendingPublishTimestamps.get(evId);
@@ -276,11 +276,11 @@ export class NostrRelayPool implements RelayTransport {
     }
   }
 
-  private rememberEventId(id: string): void {
-    this.seenEventIds.add(id);
-    if (this.seenEventIds.size > MAX_DEDUP_IDS) {
-      const oldest = this.seenEventIds.values().next().value;
-      if (oldest) this.seenEventIds.delete(oldest);
+  private rememberSubEventId(sub: ActiveSubscription, id: string): void {
+    sub.seenIds.add(id);
+    if (sub.seenIds.size > MAX_DEDUP_IDS) {
+      const oldest = sub.seenIds.values().next().value;
+      if (oldest) sub.seenIds.delete(oldest);
     }
   }
 
@@ -299,7 +299,7 @@ export class NostrRelayPool implements RelayTransport {
       this.connect();
     }
     const id = `sub_${randomId(8)}`;
-    const sub: ActiveSubscription = { id, filter, onEvent };
+    const sub: ActiveSubscription = { id, filter, onEvent, seenIds: new Set<string>() };
     this.subscriptions.set(id, sub);
 
     for (const slot of this.relays.values()) {
@@ -330,7 +330,6 @@ export class NostrRelayPool implements RelayTransport {
       this._identity.secretKey
     ) as SignedNostrEvent;
 
-    this.rememberEventId(signed.id);
     this.pendingPublishTimestamps.set(signed.id, Date.now());
     setTimeout(() => this.pendingPublishTimestamps.delete(signed.id), 10_000);
 
@@ -376,7 +375,6 @@ export class NostrRelayPool implements RelayTransport {
       slot.status = { ...slot.status, state: 'disconnected', latencyMs: null };
     }
     this.subscriptions.clear();
-    this.seenEventIds.clear();
     this.pendingPublishTimestamps.clear();
     this.emitStatuses();
   }
