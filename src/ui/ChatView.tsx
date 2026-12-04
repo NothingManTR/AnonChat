@@ -461,13 +461,13 @@ export function ChatView(props: ChatViewProps) {
         </div>
       )}
 
-      {(voiceBarOpen || voice.joined || snapshot.voicePeers.length > 0) && (
+      {(voiceBarOpen || voice.joined) && (
         <div class={`voice-bar ${voice.joined ? 'voice-active' : ''}`}>
           <div class="voice-bar-top">
             {voice.joined ? (
               <>
                 <div class="voice-participants">
-                  <span class="tag tag-live">{t.voiceActivePill}</span>
+                  <span class="tag tag-live hide-mobile">{t.voiceActivePill}</span>
                   {voice.participants.map((p) => (
                     <span
                       key={p.pubkey}
@@ -528,20 +528,34 @@ export function ChatView(props: ChatViewProps) {
                       </span>
                     ))
                   ) : (
-                    <span style={{ fontSize: '12px', color: 'var(--ink-subtle)' }}>
+                    <span class="hide-mobile" style={{ fontSize: '12px', color: 'var(--ink-subtle)' }}>
                       {t.voiceIdleSub}
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-sm btn-primary"
-                  disabled={voice.joining}
-                  onClick={() => setVoiceConfirmOpen((v) => !v)}
-                >
-                  <IconMic size={13} />
-                  {voice.joining ? t.voiceJoiningBtn : t.voiceJoinBtn}
-                </button>
+                <div class="row voice-controls">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-primary"
+                    disabled={voice.joining}
+                    onClick={() => setVoiceConfirmOpen((v) => !v)}
+                  >
+                    <IconMic size={13} />
+                    {voice.joining ? t.voiceJoiningBtn : t.voiceJoinBtn}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-ghost btn-icon"
+                    style={{ width: '28px', height: '28px' }}
+                    onClick={() => {
+                      setVoiceConfirmOpen(false);
+                      setVoiceBarOpen(false);
+                    }}
+                    aria-label={t.cancel}
+                  >
+                    <IconX size={13} />
+                  </button>
+                </div>
               </>
             )}
           </div>
@@ -573,12 +587,6 @@ export function ChatView(props: ChatViewProps) {
               </div>
             </div>
           )}
-
-          <div class="voice-note">
-            {t.voiceNotePrefix}
-            <code>AES-256-GCM</code>
-            {t.voiceNoteSuffix}
-          </div>
 
           {voice.error && (
             <div style={{ fontSize: '12px', color: '#fca5a5' }}>{voice.error}</div>
