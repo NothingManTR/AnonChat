@@ -1653,6 +1653,10 @@ textarea {
     flex: 1;
     scrollbar-width: none;
   }
+  .voice-participants > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
   .voice-participants::-webkit-scrollbar {
     display: none;
   }

@@ -487,30 +487,43 @@ export function ChatView(props: ChatViewProps) {
                     </span>
                   ))}
                 </div>
-                <div class="row">
+                <div class="row voice-controls">
                   <button
                     type="button"
                     class={`btn btn-sm ${voice.muted ? 'btn-danger' : ''}`}
                     onClick={props.onToggleMute}
+                    title={voice.muted ? t.voiceMutedBtn : t.voiceMuteBtn}
+                    aria-label={voice.muted ? t.voiceMutedBtn : t.voiceMuteBtn}
                   >
                     {voice.muted ? <IconMicOff size={13} /> : <IconMic size={13} />}
-                    {voice.muted ? t.voiceMutedBtn : t.voiceMuteBtn}
+                    <span class="hide-mobile">
+                      {voice.muted ? t.voiceMutedBtn : t.voiceMuteBtn}
+                    </span>
                   </button>
                   <button
                     type="button"
                     class={`btn btn-sm ${voice.deafened ? 'btn-danger' : ''}`}
                     onClick={props.onToggleDeafen}
+                    title={voice.deafened ? t.voiceDeafenedBtn : t.voiceDeafenBtn}
+                    aria-label={voice.deafened ? t.voiceDeafenedBtn : t.voiceDeafenBtn}
                   >
                     {voice.deafened ? <IconVolumeOff size={13} /> : <IconVolume size={13} />}
-                    {voice.deafened ? t.voiceDeafenedBtn : t.voiceDeafenBtn}
+                    <span class="hide-mobile">
+                      {voice.deafened ? t.voiceDeafenedBtn : t.voiceDeafenBtn}
+                    </span>
                   </button>
                   <button
                     type="button"
                     class="btn btn-sm btn-danger"
-                    onClick={() => void props.onLeaveVoice()}
+                    onClick={() => {
+                      setVoiceBarOpen(false);
+                      void props.onLeaveVoice();
+                    }}
+                    title={t.voiceLeaveBtn}
+                    aria-label={t.voiceLeaveBtn}
                   >
                     <IconPhoneOff size={13} />
-                    {t.voiceLeaveBtn}
+                    <span class="hide-mobile">{t.voiceLeaveBtn}</span>
                   </button>
                 </div>
               </>
