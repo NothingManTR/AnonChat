@@ -14,16 +14,11 @@ export type RoomMode = 'private' | 'public' | 'random';
 export type TtlOption = 0 | 30 | 120 | 300 | 600;
 
 export const TTL_OPTIONS: readonly TtlOption[] = [0, 30, 120, 300, 600] as const;
-export const PUBLIC_TTL_OPTIONS: readonly TtlOption[] = [30, 120, 300, 600] as const;
-export const PUBLIC_ROOM_DEFAULT_TTL: TtlOption = 300; // 5 minutes default auto-wipe in public rooms
-export const PUBLIC_ROOM_MAX_TTL: TtlOption = 600; // 10 minutes hard ceiling in public rooms
+export const PUBLIC_ROOM_FIXED_TTL: TtlOption = 300; // Fixed 5-minute auto-wipe for everyone in public rooms
 export const MAX_VOICE_PEERS = 8;
 
 export function resolveEffectiveTtl(mode: RoomMode, requested: TtlOption): TtlOption {
-  if (mode !== 'public') return requested;
-  if (requested === 0 || requested > PUBLIC_ROOM_MAX_TTL) {
-    return PUBLIC_ROOM_DEFAULT_TTL;
-  }
+  if (mode === 'public') return PUBLIC_ROOM_FIXED_TTL;
   return requested;
 }
 

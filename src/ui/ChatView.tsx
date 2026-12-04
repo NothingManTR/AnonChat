@@ -5,8 +5,7 @@ import { prepareOutgoingFile } from '../protocol/media';
 import {
   MAX_FILE_BYTES,
   MAX_MESSAGE_LENGTH,
-  PUBLIC_ROOM_DEFAULT_TTL,
-  PUBLIC_TTL_OPTIONS,
+  PUBLIC_ROOM_FIXED_TTL,
   TTL_OPTIONS,
   type TtlOption,
 } from '../protocol/types';
@@ -52,7 +51,7 @@ export function ChatView(props: ChatViewProps) {
   const { snapshot, voice } = props;
   const isPublic = snapshot.mode === 'public';
   const [text, setText] = useState('');
-  const [ttl, setTtl] = useState<TtlOption>(() => (isPublic ? PUBLIC_ROOM_DEFAULT_TTL : 0));
+  const [ttl, setTtl] = useState<TtlOption>(() => (isPublic ? PUBLIC_ROOM_FIXED_TTL : 0));
   const [voiceBarOpen, setVoiceBarOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [isSendingFile, setIsSendingFile] = useState(false);
@@ -64,7 +63,7 @@ export function ChatView(props: ChatViewProps) {
 
   // Sync default TTL when switching room mode
   useEffect(() => {
-    setTtl(snapshot.mode === 'public' ? PUBLIC_ROOM_DEFAULT_TTL : 0);
+    setTtl(snapshot.mode === 'public' ? PUBLIC_ROOM_FIXED_TTL : 0);
   }, [snapshot.mode]);
 
   // Tick every second to smoothly update TTL countdowns
@@ -280,7 +279,7 @@ export function ChatView(props: ChatViewProps) {
         <div class="open-room-banner">
           ⚠️ <strong>Açık Oda:</strong> Bu oda adını bilen herkes mesajları okuyabilir.{' '}
           <strong>⏱️ Otomatik Geçmiş Temizliği:</strong> Genel odalardaki tüm mesajlar ve dosyalar
-          en fazla <strong>10 dk</strong> (varsayılan 5 dk) içinde bellekten otomatik silinir.
+          herkes için sabit <strong>5 dk</strong> sonunda bellekten otomatik silinir.
         </div>
       )}
 
@@ -445,19 +444,28 @@ export function ChatView(props: ChatViewProps) {
               {isSendingFile ? '⏳ Şifreleniyor...' : '📎 Görsel / Dosya'}
             </button>
 
-            <select
-              class="select"
-              style={{ width: 'auto', padding: '5px 8px', fontSize: '12px' }}
-              value={ttl}
-              onChange={(e) => setTtl(Number((e.target as HTMLSelectElement).value) as TtlOption)}
-              aria-label="Mesaj kendi kendini imha süresi"
-            >
-              {(isPublic ? PUBLIC_TTL_OPTIONS : TTL_OPTIONS).map((opt) => (
-                <option key={opt} value={opt}>
-                  {ttlLabel(opt)}
-                </option>
-              ))}
-            </select>
+            {isPublic ? (
+              <span
+                class="pill pill-amber"
+                title="Genel odalarda tüm mesajlar ve dosyalar herkes için sabit 5 dakika sonunda otomatik silinir"
+              >
+                ⏱️ Sabit: 5 dk
+              </span>
+            ) : (
+              <select
+                class="select"
+                style={{ width: 'auto', padding: '5px 8px', fontSize: '12px' }}
+                value={ttl}
+                onChange={(e) => setTtl(Number((e.target as HTMLSelectElement).value) as TtlOption)}
+                aria-label="Mesaj kendi kendini imha süresi"
+              >
+                {TTL_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {ttlLabel(opt)}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <span style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>

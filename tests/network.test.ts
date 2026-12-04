@@ -6,7 +6,7 @@ import { prepareRawBytesForTransfer } from '../src/protocol/media';
 import { RoomEngine } from '../src/network/roomEngine';
 import { VoiceEngine } from '../src/network/voiceEngine';
 import { RandomMatchmaker, type MatchResult } from '../src/network/matchmaker';
-import { PUBLIC_ROOM_DEFAULT_TTL } from '../src/protocol/types';
+import { PUBLIC_ROOM_FIXED_TTL } from '../src/protocol/types';
 import {
   createEphemeralIdentity,
   type EphemeralIdentity,
@@ -268,7 +268,7 @@ describe('RandomMatchmaker 1-1 ECDH Protocol Integration', () => {
 });
 
 describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => {
-  it('enforces mandatory auto-expiry TTL on public room messages even when ttl=0 is sent', async () => {
+  it('enforces fixed 5-minute TTL for everyone in public rooms regardless of requested TTL', async () => {
     const hub = new MockRelayHub();
     const secret = generateRoomSecret();
     const matA = await deriveRoomMaterial(secret);
@@ -294,16 +294,19 @@ describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => 
     });
 
     await alice.sendText('Genel oda gecici mesaji', 0);
-    await waitFor(() => bob.getSnapshot().messages.some((m) => m.text === 'Genel oda gecici mesaji'));
+    await alice.sendText('Kisa sure denemesi', 30);
+    await waitFor(
+      () =>
+        bob.getSnapshot().messages.some((m) => m.text === 'Genel oda gecici mesaji') &&
+        bob.getSnapshot().messages.some((m) => m.text === 'Kisa sure denemesi')
+    );
 
-    const aliceMsg = alice.getSnapshot().messages.find((m) => m.text === 'Genel oda gecici mesaji')!;
+    for (const msg of [...alice.getSnapshot().messages, ...bob.getSnapshot().messages]) {
+      expect(msg.ttl).toBe(PUBLIC_ROOM_FIXED_TTL);
+      expect(msg.expiresAt).not.toBeNull();
+    }
+
     const bobMsg = bob.getSnapshot().messages.find((m) => m.text === 'Genel oda gecici mesaji')!;
-
-    expect(aliceMsg.ttl).toBe(PUBLIC_ROOM_DEFAULT_TTL);
-    expect(aliceMsg.expiresAt).not.toBeNull();
-    expect(bobMsg.ttl).toBe(PUBLIC_ROOM_DEFAULT_TTL);
-    expect(bobMsg.expiresAt).not.toBeNull();
-
     bob.sweepTimers(bobMsg.expiresAt! + 1);
     expect(bob.getSnapshot().messages.some((m) => m.id === bobMsg.id)).toBe(false);
 

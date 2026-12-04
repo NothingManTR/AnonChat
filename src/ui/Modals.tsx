@@ -288,9 +288,9 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
             </li>
             <li>
               <strong>Genel Odalarda Otomatik Geçmiş Silme &amp; Kayıtsız Sesli Sohbet:</strong>{' '}
-              Açık konu odalarındaki tüm mesajlar en fazla 10 dk (varsayılan 5 dk) içinde otomatik
-              silinir. İsteğe bağlı sesli sohbet DTLS-SRTP şifreli WebRTC ses akışı kullanır ve
-              sinyallemesi odanın AES-256-GCM anahtarıyla şifrelenir.
+              Açık konu odalarındaki tüm mesajlar herkes için sabit 5 dk içinde otomatik silinir.
+              İsteğe bağlı sesli sohbet DTLS-SRTP şifreli WebRTC ses akışı kullanır ve sinyallemesi
+              odanın AES-256-GCM anahtarıyla şifrelenir.
             </li>
             <li>
               <strong>Otomatik EXIF Temizliği &amp; URL #Hash Koruması:</strong> Paylaşılan
