@@ -10,6 +10,24 @@ import {
   TTL_OPTIONS,
   type TtlOption,
 } from '../protocol/types';
+import {
+  IconArrowLeft,
+  IconClock,
+  IconGlobe,
+  IconLink,
+  IconLock,
+  IconMic,
+  IconMicOff,
+  IconPaperclip,
+  IconPhoneOff,
+  IconSend,
+  IconShield,
+  IconShuffle,
+  IconSkip,
+  IconUsers,
+  IconVolume,
+  IconVolumeOff,
+} from './Icons';
 
 interface ChatViewProps {
   locale: Locale;
@@ -39,6 +57,13 @@ function formatTime(ts: number, locale: Locale): string {
     minute: '2-digit',
     hour12: false,
   });
+}
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function formatBytes(size: number): string {
@@ -158,8 +183,8 @@ export function ChatView(props: ChatViewProps) {
     return (
       <div key={msg.id} class={`msg-row ${msg.isSelf ? 'self' : 'other'}`}>
         <div class="msg-meta">
-          <strong>{msg.isSelf ? `${msg.senderName} ${t.youSuffix}` : msg.senderName}</strong>
-          <span>{formatTime(msg.ts, locale)}</span>
+          <strong>{msg.isSelf ? `${msg.senderName} (${t.youSuffix})` : msg.senderName}</strong>
+          <span class="mono">{formatTime(msg.ts, locale)}</span>
         </div>
 
         <div class="msg-bubble">
@@ -179,25 +204,26 @@ export function ChatView(props: ChatViewProps) {
               <div class="file-card">
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div
+                    class="mono"
                     style={{
                       fontWeight: 600,
-                      fontSize: '13px',
+                      fontSize: '12px',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    {msg.attachment.isImage ? '🖼️ ' : '📎 '}
                     {msg.attachment.name}
                   </div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-2)', marginTop: '2px' }}>
-                    {formatBytes(msg.attachment.size)}
+                  <div style={{ fontSize: '11px', color: 'var(--ink-subtle)', marginTop: '2px' }}>
+                    {formatBytes(msg.attachment.size)} ·{' '}
                     {msg.attachment.exifStripped ? t.exifStrippedBadge : t.ramE2eeBadge}
                   </div>
                 </div>
                 {msg.attachment.objectUrl && (
                   <a
                     class="btn btn-sm"
+                    style={{ textDecoration: 'none' }}
                     href={msg.attachment.objectUrl}
                     download={msg.attachment.name}
                   >
@@ -210,9 +236,8 @@ export function ChatView(props: ChatViewProps) {
 
           {remainingMs !== null && (
             <div class="ttl-bar-wrap">
-              <span>
-                🔥 {Math.ceil(remainingMs / 1000)} {t.secondsShort}
-              </span>
+              <IconClock size={11} />
+              <span>{formatCountdown(remainingMs)}</span>
               <div class="ttl-track">
                 <div class="ttl-fill" style={{ width: `${pct}%` }} />
               </div>
@@ -227,29 +252,46 @@ export function ChatView(props: ChatViewProps) {
     <section class="chat-layout">
       <header class="chat-header">
         <div class="chat-header-left">
-          {snapshot.mode === 'private' && <span class="pill pill-green">{t.modePrivatePill}</span>}
-          {snapshot.mode === 'random' && <span class="pill pill-blue">{t.modeRandomPill}</span>}
-          {snapshot.mode === 'public' && <span class="pill pill-amber">{t.modePublicPill}</span>}
+          {snapshot.mode === 'private' && (
+            <span class="tag tag-live">
+              <IconLock size={11} />
+              {t.modePrivatePill}
+            </span>
+          )}
+          {snapshot.mode === 'random' && (
+            <span class="tag">
+              <IconShuffle size={11} />
+              {t.modeRandomPill}
+            </span>
+          )}
+          {snapshot.mode === 'public' && (
+            <span class="tag tag-amber">
+              <IconGlobe size={11} />
+              {t.modePublicPill}
+            </span>
+          )}
 
           <h2 class="chat-room-title">{snapshot.label}</h2>
 
-          <span class="pill" title={t.peopleTooltip}>
-            <span class={`dot ${onlineCount > 1 ? 'dot-green' : 'dot-amber'}`} />
-            {t.peopleCount(onlineCount)}
+          <span class="tag" title={t.peopleTooltip}>
+            <IconUsers size={11} />
+            <span class="mono">{t.peopleCount(onlineCount)}</span>
           </span>
 
           <button type="button" class="sas-chip" onClick={props.onOpenSas} title={t.sasTooltip}>
-            {snapshot.sasDisplay}
+            <IconShield size={12} />
+            <span>{snapshot.sasHex}</span>
           </button>
         </div>
 
         <div class="chat-header-actions">
           <button
             type="button"
-            class={`btn btn-sm ${voice.joined ? 'btn-primary' : snapshot.voicePeers.length > 0 ? 'btn-blue' : ''}`}
+            class={`btn btn-sm ${voice.joined ? 'btn-live' : ''}`}
             onClick={() => setVoiceBarOpen((open) => !open)}
             title={t.voiceBtnTitle}
           >
+            <IconMic size={13} />
             {voice.joined
               ? t.voiceBtnCount(voice.participants.length)
               : snapshot.voicePeers.length > 0
@@ -259,26 +301,28 @@ export function ChatView(props: ChatViewProps) {
 
           {props.onOpenInvite && (
             <button type="button" class="btn btn-sm btn-primary" onClick={props.onOpenInvite}>
+              <IconLink size={13} />
               {t.inviteQrBtn}
             </button>
           )}
 
           {props.onNextRandomMatch && (
-            <button type="button" class="btn btn-sm btn-blue" onClick={props.onNextRandomMatch}>
+            <button type="button" class="btn btn-sm btn-primary" onClick={props.onNextRandomMatch}>
+              <IconSkip size={13} />
               {t.nextMatchBtn}
             </button>
           )}
 
-          <button type="button" class="btn btn-sm" onClick={props.onLeave}>
+          <button type="button" class="btn btn-sm btn-ghost" onClick={props.onLeave}>
+            <IconArrowLeft size={13} />
             {t.leaveBtn}
           </button>
         </div>
       </header>
 
       {snapshot.mode === 'public' && (
-        <div class="open-room-banner">
-          ⚠️ <strong>{t.publicBannerStrong}</strong> {t.publicBannerBody}{' '}
-          <strong>⏱️ {t.publicBannerExpiryStrong}</strong> {t.publicBannerExpiryBody}
+        <div class="notice-strip">
+          <strong>{t.publicBannerStrong}:</strong> {t.publicBannerBody}
         </div>
       )}
 
@@ -288,7 +332,7 @@ export function ChatView(props: ChatViewProps) {
             {voice.joined ? (
               <>
                 <div class="voice-participants">
-                  <span class="pill pill-green">{t.voiceActivePill}</span>
+                  <span class="tag tag-live">{t.voiceActivePill}</span>
                   {voice.participants.map((p) => (
                     <span
                       key={p.pubkey}
@@ -303,8 +347,8 @@ export function ChatView(props: ChatViewProps) {
                               : 'dot-amber'
                         }`}
                       />
-                      {p.isSelf ? `${p.name} ${t.youSuffix}` : p.name}
-                      {p.muted ? ' 🔇' : p.speaking ? ' 🔊' : ''}
+                      <span>{p.isSelf ? `${p.name} (${t.youSuffix})` : p.name}</span>
+                      {p.muted ? <IconMicOff size={12} /> : <IconMic size={12} />}
                     </span>
                   ))}
                 </div>
@@ -314,6 +358,7 @@ export function ChatView(props: ChatViewProps) {
                     class={`btn btn-sm ${voice.muted ? 'btn-danger' : ''}`}
                     onClick={props.onToggleMute}
                   >
+                    {voice.muted ? <IconMicOff size={13} /> : <IconMic size={13} />}
                     {voice.muted ? t.voiceMutedBtn : t.voiceMuteBtn}
                   </button>
                   <button
@@ -321,6 +366,7 @@ export function ChatView(props: ChatViewProps) {
                     class={`btn btn-sm ${voice.deafened ? 'btn-danger' : ''}`}
                     onClick={props.onToggleDeafen}
                   >
+                    {voice.deafened ? <IconVolumeOff size={13} /> : <IconVolume size={13} />}
                     {voice.deafened ? t.voiceDeafenedBtn : t.voiceDeafenBtn}
                   </button>
                   <button
@@ -328,6 +374,7 @@ export function ChatView(props: ChatViewProps) {
                     class="btn btn-sm btn-danger"
                     onClick={() => void props.onLeaveVoice()}
                   >
+                    <IconPhoneOff size={13} />
                     {t.voiceLeaveBtn}
                   </button>
                 </div>
@@ -335,16 +382,18 @@ export function ChatView(props: ChatViewProps) {
             ) : (
               <>
                 <div class="voice-participants">
+                  <IconMic size={14} />
                   <strong style={{ fontSize: '13px' }}>{t.voiceIdleTitle}</strong>
                   {snapshot.voicePeers.length > 0 ? (
                     snapshot.voicePeers.map((vp) => (
                       <span key={vp.pubkey} class="voice-chip">
                         <span class="dot dot-green" />
-                        {vp.name} {vp.muted ? '🔇' : '🎙️'}
+                        <span>{vp.name}</span>
+                        {vp.muted ? <IconMicOff size={12} /> : <IconMic size={12} />}
                       </span>
                     ))
                   ) : (
-                    <span style={{ fontSize: '12.5px', color: 'var(--text-1)' }}>
+                    <span style={{ fontSize: '12px', color: 'var(--ink-subtle)' }}>
                       {t.voiceIdleSub}
                     </span>
                   )}
@@ -355,6 +404,7 @@ export function ChatView(props: ChatViewProps) {
                   disabled={voice.joining}
                   onClick={() => void props.onJoinVoice()}
                 >
+                  <IconMic size={13} />
                   {voice.joining ? t.voiceJoiningBtn : t.voiceJoinBtn}
                 </button>
               </>
@@ -363,21 +413,18 @@ export function ChatView(props: ChatViewProps) {
 
           <div class="voice-note">
             {t.voiceNotePrefix}
-            <strong>AES-256-GCM</strong>
+            <code>AES-256-GCM</code>
             {t.voiceNoteSuffix}
           </div>
 
           {voice.error && (
-            <div style={{ fontSize: '12px', color: '#fca5a5' }}>⚠️ {voice.error}</div>
+            <div style={{ fontSize: '12px', color: '#fca5a5' }}>{voice.error}</div>
           )}
         </div>
       )}
 
       {props.connectedRelayCount === 0 && (
-        <div
-          class="open-room-banner"
-          style={{ background: 'var(--danger-soft)', color: '#fecaca' }}
-        >
+        <div class="notice-strip notice-strip-danger">
           {t.noRelayBanner(props.totalRelayCount)}
         </div>
       )}
@@ -394,17 +441,14 @@ export function ChatView(props: ChatViewProps) {
       >
         {snapshot.messages.length === 0 ? (
           <div class="empty-chat">
-            <div style={{ fontSize: '28px', marginBottom: '8px' }}>
-              {snapshot.mode === 'private' ? '🔐' : snapshot.mode === 'random' ? '⚡' : '🌐'}
-            </div>
             <strong>{t.emptyChatTitle}</strong>
-            <p style={{ marginTop: '8px' }}>
+            <div>
               {snapshot.mode === 'private'
                 ? t.emptyChatPrivate
                 : snapshot.mode === 'random'
                   ? t.emptyChatRandom
                   : t.emptyChatPublic}
-            </p>
+            </div>
           </div>
         ) : (
           snapshot.messages.map(renderMessage)
@@ -412,7 +456,7 @@ export function ChatView(props: ChatViewProps) {
 
         {snapshot.incomingTransfers.map((tr) => (
           <div key={tr.fileId} class="msg-row other">
-            <div class="msg-bubble" style={{ fontSize: '12.5px', color: 'var(--text-1)' }}>
+            <div class="msg-bubble mono" style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
               {t.incomingTransfer(tr.senderName, tr.name, Math.round(tr.progress * 100))}
             </div>
           </div>
@@ -441,17 +485,19 @@ export function ChatView(props: ChatViewProps) {
               onClick={() => fileInputRef.current?.click()}
               title={t.attachTitle}
             >
+              <IconPaperclip size={13} />
               {isSendingFile ? t.attachEncrypting : t.attachBtn}
             </button>
 
             {isPublic ? (
-              <span class="pill pill-amber" title={t.fixed5mTitle}>
+              <span class="tag tag-amber" title={t.fixed5mTitle}>
+                <IconClock size={11} />
                 {t.fixed5mPill}
               </span>
             ) : (
               <select
-                class="select"
-                style={{ width: 'auto', padding: '5px 8px', fontSize: '12px' }}
+                class="select mono"
+                style={{ width: 'auto', height: '30px', padding: '0 8px', fontSize: '11.5px' }}
                 value={ttl}
                 onChange={(e) =>
                   setTtl(Number((e.target as HTMLSelectElement).value) as TtlOption)
@@ -467,7 +513,7 @@ export function ChatView(props: ChatViewProps) {
             )}
           </div>
 
-          <span style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>{t.composerHint}</span>
+          <span style={{ fontSize: '11.5px', color: 'var(--ink-subtle)' }}>{t.composerHint}</span>
         </div>
 
         <div class="composer-input-row">
@@ -488,9 +534,10 @@ export function ChatView(props: ChatViewProps) {
           <button
             type="submit"
             class="btn btn-primary"
-            style={{ height: '42px', padding: '0 18px' }}
+            style={{ height: '40px', padding: '0 16px' }}
             disabled={!text.trim()}
           >
+            <IconSend size={14} />
             {t.sendBtn}
           </button>
         </div>

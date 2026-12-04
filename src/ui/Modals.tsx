@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import type { Translations } from '../i18n/translations';
 import type { RelayStatus } from '../network/transport';
 import { runPrivacyAudit } from '../privacy/audit';
+import { IconCopy, IconExternal, IconEye, IconEyeOff, IconX } from './Icons';
 
 interface InviteModalProps {
   t: Translations;
@@ -22,7 +23,7 @@ export function InviteModal(props: InviteModalProps) {
   useEffect(() => {
     let active = true;
     QRCode.toDataURL(props.inviteUrl, {
-      width: 220,
+      width: 210,
       margin: 1,
       errorCorrectionLevel: 'M',
     })
@@ -42,16 +43,16 @@ export function InviteModal(props: InviteModalProps) {
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
           <h2>{props.isPublic ? t.inviteModalPublicTitle : t.inviteModalPrivateTitle}</h2>
-          <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
-            ✕
+          <button type="button" class="btn btn-sm btn-ghost btn-icon" onClick={props.onClose}>
+            <IconX size={15} />
           </button>
         </div>
 
-        <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.5 }}>
+        <p style={{ margin: 0, fontSize: '13px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
           {props.isPublic ? t.inviteModalPublicDesc : t.inviteModalPrivateDesc}
         </p>
 
-        {props.hasPassphrase && <div class="warn-callout">{t.inviteModalPassWarn}</div>}
+        {props.hasPassphrase && <div class="callout callout-warn">{t.inviteModalPassWarn}</div>}
 
         {qrDataUrl && (
           <div class="qr-frame">
@@ -63,11 +64,13 @@ export function InviteModal(props: InviteModalProps) {
 
         <div class="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <button type="button" class="btn btn-primary" onClick={props.onCopy}>
+            <IconCopy size={14} />
             {t.copyInviteBtn}
           </button>
 
           {!props.isPublic && (
             <button type="button" class="btn btn-sm" onClick={props.onToggleHideHash}>
+              {props.hashHidden ? <IconEye size={13} /> : <IconEyeOff size={13} />}
               {props.hashHidden ? t.showHashBtn : t.hideHashBtn}
             </button>
           )}
@@ -92,19 +95,19 @@ export function SasModal(props: SasModalProps) {
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
           <h2>{t.sasModalTitle}</h2>
-          <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
-            ✕
+          <button type="button" class="btn btn-sm btn-ghost btn-icon" onClick={props.onClose}>
+            <IconX size={15} />
           </button>
         </div>
 
-        <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.5 }}>
+        <p style={{ margin: 0, fontSize: '13px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
           {t.sasModalDesc}
         </p>
 
         <div class="sas-big">
           <div class="sas-big-emojis">{props.emojis.join(' ')}</div>
           <div class="sas-big-hex">{props.hex}</div>
-          <div style={{ fontSize: '11.5px', color: 'var(--text-2)', marginTop: '8px' }}>
+          <div style={{ fontSize: '11.5px', color: 'var(--ink-subtle)', marginTop: '8px' }}>
             {t.sasOpaqueTag} <code>{props.roomTagShort}…</code>
           </div>
         </div>
@@ -143,8 +146,8 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
           <h2>{t.relayModalTitle}</h2>
-          <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
-            ✕
+          <button type="button" class="btn btn-sm btn-ghost btn-icon" onClick={props.onClose}>
+            <IconX size={15} />
           </button>
         </div>
 
@@ -190,8 +193,8 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
                     }`}
                   />
                   <span
+                    class="mono"
                     style={{
-                      fontFamily: 'var(--font-mono)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                     }}
@@ -200,7 +203,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
                   </span>
                 </div>
                 <div class="row">
-                  <span style={{ color: 'var(--text-2)', fontFamily: 'var(--font-mono)' }}>
+                  <span class="mono" style={{ color: 'var(--ink-subtle)' }}>
                     {r.state === 'connected' && r.latencyMs !== null
                       ? `${r.latencyMs}ms`
                       : r.state}
@@ -208,11 +211,11 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
                   {props.relays.length > 1 && (
                     <button
                       type="button"
-                      class="btn btn-sm btn-ghost"
+                      class="btn btn-sm btn-ghost btn-icon"
                       onClick={() => props.onRemoveRelay(r.url)}
                       title={t.removeRelayTitle}
                     >
-                      ✕
+                      <IconX size={13} />
                     </button>
                   )}
                 </div>
@@ -228,7 +231,7 @@ export function RelayAuditModal(props: RelayAuditModalProps) {
           <div class="row">
             <input
               id="custom-relay"
-              class="input"
+              class="input mono"
               type="url"
               value={customUrl}
               onInput={(e) => setCustomUrl((e.target as HTMLInputElement).value)}
@@ -257,13 +260,13 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
       <div class="modal-box" onClick={(e) => e.stopPropagation()}>
         <div class="modal-head">
           <h2>{t.secModalTitle}</h2>
-          <button type="button" class="btn btn-sm btn-ghost" onClick={props.onClose}>
-            ✕
+          <button type="button" class="btn btn-sm btn-ghost btn-icon" onClick={props.onClose}>
+            <IconX size={15} />
           </button>
         </div>
 
         <div>
-          <div class="field-label" style={{ marginBottom: '6px', color: '#6ee7b7' }}>
+          <div class="field-label" style={{ marginBottom: '6px' }}>
             {t.secGuaranteesHeading}
           </div>
           <ul class="ok-list">
@@ -282,25 +285,27 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
           </ul>
         </div>
 
-        <div class="warn-callout">
+        <div class="callout callout-warn">
           <strong>{t.secLimitsTitle}</strong>
-          <div style={{ marginTop: '6px' }}>
+          <div>
             {t.secLimit1}
             <br />
             {t.secLimit2}
           </div>
         </div>
 
-        <div class="pr-callout">
+        <div class="callout">
           <strong>{t.secPrTitle}</strong>
           <span>{t.secPrBody}</span>
           <div>
             <a
-              class="btn btn-sm btn-blue"
+              class="btn btn-sm btn-primary"
+              style={{ textDecoration: 'none' }}
               href="https://github.com/NothingManTR/AnonChat/pulls"
               target="_blank"
               rel="noopener noreferrer"
             >
+              <IconExternal size={13} />
               {t.secPrBtn}
             </a>
           </div>

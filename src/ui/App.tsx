@@ -24,6 +24,7 @@ import { VoiceEngine, type VoiceSnapshot } from '../network/voiceEngine';
 import { prepareOutgoingFile } from '../protocol/media';
 import { sanitizeNickname, type RoomMode } from '../protocol/types';
 import { ChatView } from './ChatView';
+import { IconEye, IconEyeOff, IconFlame, IconLock, IconRadio, IconShield } from './Icons';
 import { LandingView } from './LandingView';
 import { InviteModal, RelayAuditModal, SasModal, SecurityModelModal } from './Modals';
 import { generateRandomNickname } from './nicknames';
@@ -95,7 +96,6 @@ export function App() {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync document language and page title cleanly (RAM-only)
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = t.htmlLang;
@@ -319,7 +319,7 @@ export function App() {
           void mountRoom(
             result.material,
             'random',
-            `1-1: ${result.peerName}`,
+            `1:1 · ${result.peerName}`,
             {
               mode: 'random',
               inviteUrl: null,
@@ -491,20 +491,35 @@ export function App() {
     <>
       <div class={`app-shell ${isVeiled ? 'veiled' : ''}`}>
         <header class="topbar">
-          <button
-            type="button"
-            class="brand"
-            onClick={() => {
-              if (view === 'landing') return;
-              void handleLeaveRoom();
-            }}
-          >
-            <div class="brand-mark">A</div>
-            <div>
-              <span class="brand-title">AnonChat</span>
-              <span class="brand-sub">{t.brandSub}</span>
-            </div>
-          </button>
+          <div class="topbar-left">
+            <button
+              type="button"
+              class="brand"
+              onClick={() => {
+                if (view === 'landing') return;
+                void handleLeaveRoom();
+              }}
+            >
+              <div class="brand-mark">A</div>
+              <span class="brand-title">ANONCHAT</span>
+            </button>
+
+            <span class="topbar-sep" />
+
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost mono"
+              onClick={() => setModal('relays')}
+              title={t.relaysBtnTitle}
+            >
+              <span
+                class={`dot ${
+                  connectedRelays > 0 ? 'dot-green' : view === 'landing' ? 'dot-amber' : 'dot-red'
+                }`}
+              />
+              {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
+            </button>
+          </div>
 
           <div class="topbar-actions">
             <div class="lang-switch" role="group" aria-label="Language">
@@ -526,21 +541,7 @@ export function App() {
 
             <button
               type="button"
-              class="btn btn-sm"
-              onClick={() => setModal('relays')}
-              title={t.relaysBtnTitle}
-            >
-              <span
-                class={`dot ${
-                  connectedRelays > 0 ? 'dot-green' : view === 'landing' ? 'dot-amber' : 'dot-red'
-                }`}
-              />
-              {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
-            </button>
-
-            <button
-              type="button"
-              class={`btn btn-sm ${autoVeil ? 'btn-blue' : ''}`}
+              class={`btn btn-sm ${autoVeil ? '' : 'btn-ghost'}`}
               onClick={() => {
                 const next = !autoVeil;
                 setAutoVeil(next);
@@ -548,15 +549,17 @@ export function App() {
               }}
               title={t.veilTitle}
             >
+              {autoVeil ? <IconEyeOff size={13} /> : <IconEye size={13} />}
               {autoVeil ? t.veilOn : t.veilOff}
             </button>
 
             <button
               type="button"
-              class="btn btn-sm"
+              class="btn btn-sm btn-ghost"
               onClick={() => setModal('security')}
               title={t.securityBtnTitle}
             >
+              <IconShield size={13} />
               {t.securityBtn}
             </button>
 
@@ -566,6 +569,7 @@ export function App() {
               onClick={handlePanicBurn}
               title={t.burnTitle}
             >
+              <IconFlame size={13} />
               {t.burnBtn}
             </button>
           </div>
@@ -589,7 +593,7 @@ export function App() {
         {view === 'passphrase' && pendingPassJoin && (
           <main class="center-panel">
             <form
-              class="radar-card"
+              class="gate-card"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!unlockPassInput.trim()) return;
@@ -599,13 +603,15 @@ export function App() {
                 setUnlockPassInput('');
               }}
             >
-              <div style={{ fontSize: '34px' }}>🔐</div>
-              <h2 style={{ margin: 0 }}>{t.passGateTitle}</h2>
+              <div class="row">
+                <IconLock size={16} />
+                <h2 style={{ margin: 0, fontSize: '16px' }}>{t.passGateTitle}</h2>
+              </div>
               <p
                 style={{
                   margin: 0,
-                  fontSize: '13.5px',
-                  color: 'var(--text-1)',
+                  fontSize: '13px',
+                  color: 'var(--ink-muted)',
                   lineHeight: 1.5,
                 }}
               >
@@ -649,29 +655,25 @@ export function App() {
 
         {view === 'searching' && (
           <main class="center-panel">
-            <div class="radar-card">
-              <div class="radar-ring">📡</div>
-              <h2 style={{ margin: 0 }}>{t.searchingTitle}</h2>
-              <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--text-1)' }}>
+            <div class="gate-card centered">
+              <div class="radar-dot">
+                <IconRadio size={20} />
+              </div>
+              <h2 style={{ margin: 0, fontSize: '16px' }}>{t.searchingTitle}</h2>
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--ink-muted)' }}>
                 {matchSnapshot
                   ? t.matchStatus[matchSnapshot.statusKey]
                   : t.matchStatus.searching}
               </p>
               <div class="row" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
-                <span class="pill pill-green">
-                  ⏱ {matchSnapshot?.elapsedSec ?? 0} {t.secondsShort}
+                <span class="tag mono">
+                  {matchSnapshot?.elapsedSec ?? 0} {t.secondsShort}
                 </span>
-                <span class="pill">
-                  📡 {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
+                <span class="tag mono">
+                  {connectedRelays}/{relayStatuses.length} {t.relaysLabel}
                 </span>
               </div>
-              <div
-                style={{
-                  fontSize: '11.5px',
-                  color: 'var(--text-2)',
-                  fontFamily: 'var(--font-mono)',
-                }}
-              >
+              <div class="mono" style={{ fontSize: '11px', color: 'var(--ink-subtle)' }}>
                 {matchSnapshot?.lobbyTag}
               </div>
               <button
@@ -745,9 +747,9 @@ export function App() {
 
       {isVeiled && (
         <div class="veil-overlay" onClick={() => setIsVeiled(false)}>
-          <div style={{ fontSize: '36px' }}>🙈</div>
-          <h2 style={{ margin: 0 }}>{t.veilHeading}</h2>
-          <p style={{ margin: 0, color: 'var(--text-1)', fontSize: '14px' }}>{t.veilSub}</p>
+          <IconEyeOff size={28} />
+          <h2 style={{ margin: 0, fontSize: '18px' }}>{t.veilHeading}</h2>
+          <p style={{ margin: 0, color: 'var(--ink-muted)', fontSize: '13px' }}>{t.veilSub}</p>
           <button type="button" class="btn btn-primary" onClick={() => setIsVeiled(false)}>
             {t.veilReveal}
           </button>
