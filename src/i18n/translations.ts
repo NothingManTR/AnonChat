@@ -124,7 +124,7 @@ const en = {
   privateRoomLabel: 'Private Room',
   privateRoomPassLabel: 'Private Room (Passphrase)',
   welcomePrivate:
-    'Private E2EE room ready. Key resides strictly in RAM and the URL #hash fragment.',
+    'Private E2EE room ready. Key was scrubbed from the URL bar and lives strictly in RAM (use Invite to share).',
   welcomePublic: (slug: string) =>
     `Connected to #${slug}. Rolling 5-minute window is synced and auto-deleted for everyone.`,
   welcomeRandom: (peerName: string) =>
@@ -165,6 +165,10 @@ const en = {
   voiceNotePrefix: 'Signaling is encrypted with the room’s ',
   voiceNoteSuffix:
     ' key. WebRTC audio is P2P, so voice participants can see each other’s IP addresses (VPN recommended).',
+  voiceConfirmTitle: 'Direct P2P IP Disclosure Warning',
+  voiceConfirmBody:
+    'Voice chat connects peers directly via WebRTC and contacts public STUN servers. Participants in this voice call will see your IP address unless you use a VPN.',
+  voiceConfirmProceed: 'I understand, join voice',
   voiceJoinedToast: 'Joined ephemeral voice channel.',
   voiceLeftToast: 'Left voice channel and released microphone.',
   voiceJoinError: 'Could not join voice channel.',
@@ -184,7 +188,14 @@ const en = {
   typingOne: (names: string) => `${names} typing...`,
   attachBtn: 'Attach',
   attachEncrypting: 'Encrypting...',
-  attachTitle: 'Share image (EXIF auto-stripped) or file up to 512 KB',
+  attachTitle: 'Share image (EXIF stripped, filename randomized) or file up to 512 KB',
+  typingToggleOn: 'Typing: On',
+  typingToggleOff: 'Typing: Off',
+  typingToggleTitle: 'Toggle outgoing typing indicator packets (Off reduces traffic metadata)',
+  fileMetaWarnTitle: 'Non-image file metadata notice',
+  fileMetaWarnBody: (kb: number) =>
+    `Filename will be randomized and payload encrypted (${kb} KB), but internal document metadata (PDF/DOCX author, timestamps) is not automatically stripped.`,
+  fileMetaProceed: 'Send anyway',
   fixed5mPill: '5m fixed',
   fixed5mTitle: 'All public room messages auto-delete after 5 minutes for everyone',
   ttlSession: 'TTL: Session',
@@ -220,11 +231,10 @@ const en = {
   inviteModalPrivateTitle: 'Encrypted Room Invite',
   inviteModalPublicDesc: 'Share this URL to invite others into the same public room.',
   inviteModalPrivateDesc:
-    'The 256-bit secret key lives strictly inside the URL #hash fragment and is never sent in HTTP requests.',
+    'The 256-bit secret key is kept strictly in RAM and automatically scrubbed from your address bar & browser history. Share via link or QR below.',
+  inviteModalScrubbedNote: 'Zero-history active: #r= key is never written to browser history.',
   inviteModalPassWarn: 'Passphrase enabled. Share the room passphrase through a separate channel.',
   copyInviteBtn: 'Copy link',
-  showHashBtn: 'Show key in URL',
-  hideHashBtn: 'Hide key from URL',
 
   sasModalTitle: 'Security Fingerprint (SAS)',
   sasModalDesc:
@@ -386,7 +396,8 @@ const tr: Translations = {
   // Room labels & system notices
   privateRoomLabel: 'Özel Oda',
   privateRoomPassLabel: 'Özel Oda (Parolalı)',
-  welcomePrivate: 'Özel E2EE oda hazır. Anahtar yalnızca RAM’de ve URL #hash bölümünde yaşar.',
+  welcomePrivate:
+    'Özel E2EE oda hazır. Anahtar adres çubuğundan temizlendi ve yalnızca RAM’de tutuluyor (paylaşmak için Davet’i kullan).',
   welcomePublic: (slug: string) =>
     `#${slug} odasına bağlanıldı. Son 5 dakikalık akış eşitlenir ve 5 dk sonunda herkes için silinir.`,
   welcomeRandom: (peerName: string) =>
@@ -427,6 +438,10 @@ const tr: Translations = {
   voiceNotePrefix: 'Sinyalleme odanın ',
   voiceNoteSuffix:
     ' anahtarıyla şifrelenir. WebRTC ses doğrudan P2P aktığı için yalnızca sesli aramadaki eşler birbirinin IP’sini görebilir (VPN önerilir).',
+  voiceConfirmTitle: 'Doğrudan P2P IP Görünürlüğü Uyarısı',
+  voiceConfirmBody:
+    'Sesli sohbet WebRTC P2P ile doğrudan bağlanır ve genel STUN sunucularını kullanır. VPN kullanmıyorsan bu sesli aramadaki kişiler IP adresini görebilir.',
+  voiceConfirmProceed: 'Anladım, sesliye katıl',
   voiceJoinedToast: 'Geçici sesli kanala katıldın.',
   voiceLeftToast: 'Sesli kanaldan ayrıldın ve mikrofon kapatıldı.',
   voiceJoinError: 'Sesli kanala bağlanılamadı.',
@@ -446,7 +461,14 @@ const tr: Translations = {
   typingOne: (names: string) => `${names} yazıyor...`,
   attachBtn: 'Ekle',
   attachEncrypting: 'Şifreleniyor...',
-  attachTitle: "Görsel (EXIF otomatik silinir) veya 512 KB'a kadar dosya paylaş",
+  attachTitle: "Görsel (EXIF silinir, ad anonimleşir) veya 512 KB'a kadar dosya paylaş",
+  typingToggleOn: 'Yazıyor: Açık',
+  typingToggleOff: 'Yazıyor: Kapalı',
+  typingToggleTitle: 'Giden "yazıyor..." paketlerini aç/kapat (Kapalı trafik analizini azaltır)',
+  fileMetaWarnTitle: 'Görsel dışı dosya metadata uyarısı',
+  fileMetaWarnBody: (kb: number) =>
+    `Dosya adı rastgele anonimleştirilecek ve şifrelenecek (${kb} KB), ancak belge içi metadata (PDF/DOCX yazar adı, tarih) otomatik silinmez.`,
+  fileMetaProceed: 'Yine de gönder',
   fixed5mPill: 'Sabit 5 dk',
   fixed5mTitle: 'Genel odalarda tüm mesajlar herkes için 5 dakika sonunda otomatik silinir',
   ttlSession: 'Süre: Oturum',
@@ -482,11 +504,10 @@ const tr: Translations = {
   inviteModalPrivateTitle: 'Şifreli Oda Daveti',
   inviteModalPublicDesc: 'Diğerlerini aynı açık odaya davet etmek için bu bağlantıyı paylaş.',
   inviteModalPrivateDesc:
-    '256-bit gizli anahtar yalnızca URL #hash bölümünde taşınır ve HTTP istekleriyle sunucuya gönderilmez.',
+    '256-bit gizli anahtar yalnızca RAM’de tutulur; adres çubuğu ve tarayıcı geçmişinden otomatik temizlenir. Aşağıdaki link veya QR ile paylaşabilirsin.',
+  inviteModalScrubbedNote: 'Zero-history aktif: #r= anahtarı tarayıcı geçmişine hiç yazılmaz.',
   inviteModalPassWarn: 'Parola koruması aktif. Parolayı ayrı bir kanaldan iletmeyi unutma.',
   copyInviteBtn: 'Linki kopyala',
-  showHashBtn: 'URL’de anahtarı göster',
-  hideHashBtn: 'URL’den anahtarı gizle',
 
   sasModalTitle: 'Güvenlik Parmak İzi (SAS)',
   sasModalDesc:

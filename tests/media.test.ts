@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  anonymizeFileName,
   FileReassembler,
   prepareRawBytesForTransfer,
 } from '../src/protocol/media';
@@ -116,5 +117,15 @@ describe('RAM-Only Chunked Media Transfer & Integrity Verification', () => {
     expect(parseWireMessage({ type: 'chat', id: 'abc', text: '', senderName: 'X', ttl: 30, ts: Date.now() })).toBeNull();
     expect(parseWireMessage({ type: 'chat', id: 'abc', text: 'hi', senderName: 'X', ttl: 999, ts: Date.now() })).toBeNull();
     expect(parseWireMessage({ type: 'unknown', ts: Date.now() })).toBeNull();
+  });
+
+  it('anonymizes sensitive original filenames while preserving safe extensions', () => {
+    const pdf = anonymizeFileName('Taha_Can_CV_2026.PDF', false);
+    expect(pdf).toMatch(/^file_[0-9a-f]{6}\.pdf$/);
+    expect(pdf).not.toContain('Taha');
+
+    const img = anonymizeFileName('IMG_20261204_194210.jpeg', true);
+    expect(img).toMatch(/^img_[0-9a-f]{6}\.jpeg$/);
+    expect(img).not.toContain('2026');
   });
 });

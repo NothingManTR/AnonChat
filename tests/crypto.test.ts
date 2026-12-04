@@ -22,11 +22,26 @@ describe('E2EE Room Cryptography (AES-256-GCM + HKDF + PBKDF2)', () => {
     const original = { type: 'chat', text: 'Merhaba özgür dünya! 🔒', ts: 1733333333000 };
 
     const envelope = await encryptJson(material.encKey, original, aad);
-    expect(envelope.startsWith('v1.')).toBe(true);
+    expect(envelope.startsWith('v2.')).toBe(true);
     expect(envelope).not.toContain('Merhaba');
 
     const decoded = await decryptJson<typeof original>(material.encKey, envelope, aad);
     expect(decoded).toEqual(original);
+  });
+
+  it('pads ciphertexts into uniform power-of-2 buckets to hide short message lengths', async () => {
+    const material = await deriveRoomMaterial(generateRoomSecret());
+    const aad = `${material.roomTag}:sender:21421`;
+
+    const shortEnv = await encryptJson(material.encKey, { type: 'chat', text: 'ok' }, aad);
+    const mediumEnv = await encryptJson(
+      material.encKey,
+      { type: 'chat', text: 'This is a much longer message of around one hundred characters to test uniform bucket padding.' },
+      aad
+    );
+
+    // Both fit under the 256-byte bucket, so their encrypted wire lengths must be identical!
+    expect(shortEnv.length).toBe(mediumEnv.length);
   });
 
   it('produces unique ciphertexts for identical plaintexts (fresh 96-bit IV)', async () => {

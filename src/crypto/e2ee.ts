@@ -14,7 +14,42 @@ const HKDF_SALT_LABEL = 'anonchat:v1:hkdf-salt';
 const INFO_ENC = 'anonchat:v1:enc';
 const INFO_ROUTING = 'anonchat:v1:routing';
 const INFO_SAS = 'anonchat:v1:sas';
-const ENVELOPE_VERSION = 'v1';
+const ENVELOPE_VERSION_V1 = 'v1';
+const ENVELOPE_VERSION_V2 = 'v2';
+const MIN_PADDED_BUCKET_BYTES = 256;
+
+function padPlaintextToBucket(plainBytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const headerLen = 4;
+  const minRequired = headerLen + plainBytes.byteLength;
+  let bucketSize = MIN_PADDED_BUCKET_BYTES;
+  while (bucketSize < minRequired) {
+    bucketSize *= 2;
+  }
+
+  const padded = new Uint8Array(new ArrayBuffer(bucketSize));
+  const view = new DataView(padded.buffer);
+  view.setUint32(0, plainBytes.byteLength, false);
+  padded.set(plainBytes, headerLen);
+
+  const padLen = bucketSize - minRequired;
+  if (padLen > 0) {
+    const noise = randomBytes(padLen);
+    padded.set(noise, minRequired);
+  }
+  return padded;
+}
+
+function unpadPlaintext(padded: Uint8Array): Uint8Array {
+  if (padded.byteLength < 4) {
+    throw new Error('Malformed padded plaintext');
+  }
+  const view = new DataView(padded.buffer, padded.byteOffset, padded.byteLength);
+  const realLen = view.getUint32(0, false);
+  if (realLen === 0 || 4 + realLen > padded.byteLength) {
+    throw new Error('Invalid padded length header');
+  }
+  return padded.subarray(4, 4 + realLen);
+}
 
 export interface RoomKeyMaterial {
   encKey: CryptoKey;
@@ -135,7 +170,8 @@ export async function encryptJson(
   aad: string
 ): Promise<string> {
   const iv = randomBytes(12);
-  const plaintext = utf8ToBytes(JSON.stringify(payload));
+  const rawPlaintext = utf8ToBytes(JSON.stringify(payload));
+  const paddedPlaintext = padPlaintextToBucket(rawPlaintext);
   const ciphertext = await crypto.subtle.encrypt(
     {
       name: 'AES-GCM',
@@ -143,9 +179,9 @@ export async function encryptJson(
       additionalData: utf8ToBytes(aad),
     },
     encKey,
-    plaintext
+    paddedPlaintext
   );
-  return `${ENVELOPE_VERSION}.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ciphertext))}`;
+  return `${ENVELOPE_VERSION_V2}.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ciphertext))}`;
 }
 
 export async function decryptJson<T = unknown>(
@@ -154,9 +190,13 @@ export async function decryptJson<T = unknown>(
   aad: string
 ): Promise<T> {
   const parts = envelope.split('.');
-  if (parts.length !== 3 || parts[0] !== ENVELOPE_VERSION) {
+  if (
+    parts.length !== 3 ||
+    (parts[0] !== ENVELOPE_VERSION_V2 && parts[0] !== ENVELOPE_VERSION_V1)
+  ) {
     throw new Error('Malformed encrypted envelope');
   }
+  const version = parts[0];
   const iv = base64UrlToBytes(parts[1]);
   if (iv.byteLength !== 12) {
     throw new Error('Invalid AES-GCM IV length');
@@ -171,7 +211,9 @@ export async function decryptJson<T = unknown>(
     encKey,
     ciphertext
   );
-  return JSON.parse(bytesToUtf8(new Uint8Array(plaintextBuf))) as T;
+  const plainBytes = new Uint8Array(plaintextBuf);
+  const jsonBytes = version === ENVELOPE_VERSION_V2 ? unpadPlaintext(plainBytes) : plainBytes;
+  return JSON.parse(bytesToUtf8(jsonBytes)) as T;
 }
 
 export function buildInviteHash(roomSecret: Uint8Array, hasPassphrase = false): string {

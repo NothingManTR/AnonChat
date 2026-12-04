@@ -3,15 +3,13 @@ import QRCode from 'qrcode';
 import type { Translations } from '../i18n/translations';
 import type { RelayStatus } from '../network/transport';
 import { runPrivacyAudit } from '../privacy/audit';
-import { IconCopy, IconExternal, IconEye, IconEyeOff, IconX } from './Icons';
+import { IconCopy, IconExternal, IconX } from './Icons';
 
 interface InviteModalProps {
   t: Translations;
   inviteUrl: string;
   isPublic: boolean;
   hasPassphrase: boolean;
-  hashHidden: boolean;
-  onToggleHideHash: () => void;
   onCopy: () => void;
   onClose: () => void;
 }
@@ -69,10 +67,9 @@ export function InviteModal(props: InviteModalProps) {
           </button>
 
           {!props.isPublic && (
-            <button type="button" class="btn btn-sm" onClick={props.onToggleHideHash}>
-              {props.hashHidden ? <IconEye size={13} /> : <IconEyeOff size={13} />}
-              {props.hashHidden ? t.showHashBtn : t.hideHashBtn}
-            </button>
+            <span style={{ fontSize: '11.5px', color: 'var(--ink-subtle)' }}>
+              {t.inviteModalScrubbedNote}
+            </span>
           )}
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64, bytesToHex, toArrayBufferBytes } from '../crypto/encoding';
+import { base64ToBytes, bytesToBase64, bytesToHex, randomBytes, toArrayBufferBytes } from '../crypto/encoding';
 import {
   CHUNK_SIZE_BYTES,
   MAX_FILE_BYTES,
@@ -7,6 +7,25 @@ import {
   type FileChunkWireMessage,
   type FileMetaWireMessage,
 } from './types';
+
+export function anonymizeFileName(originalName: string, isImage: boolean): string {
+  const clean = sanitizeFileName(originalName);
+  const dotIdx = clean.lastIndexOf('.');
+  let ext = '';
+  if (dotIdx > 0 && dotIdx < clean.length - 1) {
+    const rawExt = clean.slice(dotIdx + 1).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6);
+    if (rawExt) ext = `.${rawExt}`;
+  }
+  const rand = bytesToHex(randomBytes(3));
+  if (isImage) {
+    return `img_${rand}${ext || '.jpg'}`;
+  }
+  return `file_${rand}${ext || '.bin'}`;
+}
+
+export function isExifStrippableImageMime(mime: string): boolean {
+  return SAFE_EXIF_STRIP_IMAGE_MIMES.has(mime);
+}
 
 export interface PreparedFile {
   name: string;
@@ -128,11 +147,10 @@ export async function stripImageExifAndCompress(file: File): Promise<{
         );
         if (blob && blob.size <= MAX_IMAGE_BYTES) {
           const buf = await blob.arrayBuffer();
-          const cleanBase = sanitizeFileName(file.name).replace(/\.[^.]+$/, '');
           return {
             bytes: new Uint8Array(buf),
             mime,
-            name: `${cleanBase || 'gorsel'}.jpg`,
+            name: anonymizeFileName('image.jpg', true),
           };
         }
       }
@@ -172,7 +190,7 @@ export async function prepareOutgoingFile(file: File): Promise<PreparedFile> {
   const buffer = await file.arrayBuffer();
   return prepareRawBytesForTransfer(
     new Uint8Array(buffer),
-    file.name,
+    anonymizeFileName(file.name, file.type.startsWith('image/')),
     file.type || 'application/octet-stream',
     false
   );

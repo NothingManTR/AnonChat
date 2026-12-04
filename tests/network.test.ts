@@ -179,7 +179,7 @@ describe('RoomEngine End-to-End Integration (Mock Ephemeral Relay)', () => {
     // Wire events must never contain plaintext
     for (const ev of hub.publishedEvents) {
       expect(ev.content).not.toContain('Çok gizli mesaj');
-      expect(ev.content.startsWith('v1.')).toBe(true);
+      expect(ev.content.startsWith('v2.')).toBe(true);
     }
 
     const bobSnap = bob.getSnapshot();
@@ -470,7 +470,7 @@ describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => 
 
     // Verify wire events NEVER leak SDP or ICE candidates in plaintext
     for (const ev of hub.publishedEvents) {
-      expect(ev.content.startsWith('v1.')).toBe(true);
+      expect(ev.content.startsWith('v2.')).toBe(true);
       expect(ev.content).not.toContain('fake-offer-sdp');
       expect(ev.content).not.toContain('candidate:1');
     }

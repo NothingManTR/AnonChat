@@ -92,7 +92,6 @@ export function App() {
   const [matchSnapshot, setMatchSnapshot] = useState<MatchmakerSnapshot | null>(null);
   const [pendingPassJoin, setPendingPassJoin] = useState<PendingPassphraseJoin | null>(null);
   const [unlockPassInput, setUnlockPassInput] = useState('');
-  const [hashHidden, setHashHidden] = useState(false);
   const [autoVeil, setAutoVeil] = useState(false);
   const [isVeiled, setIsVeiled] = useState(false);
   const [toast, setToast] = useState<{ msg: string; danger: boolean } | null>(null);
@@ -204,13 +203,12 @@ export function App() {
       unsubVoiceRef.current = voice.onChange((vSnap) => setVoiceSnapshot(vSnap));
 
       setView('chat');
-      setHashHidden(false);
     },
     [nickname, teardownMatchmaker, teardownRoom]
   );
 
   const openPrivateRoomWithSecret = useCallback(
-    async (rawSecret: Uint8Array, passphrase: string, updateUrlHash = true) => {
+    async (rawSecret: Uint8Array, passphrase: string, pushNewHistory = true) => {
       const pool = poolRef.current!;
       pool.rotateIdentity();
 
@@ -221,14 +219,16 @@ export function App() {
       const material = await deriveRoomMaterial(effective);
       if (effective !== rawSecret) wipeBytes(effective);
 
+      // Zero-History URL hardening: keep the 256-bit #r= secret strictly in RAM (Invite modal only),
+      // and immediately scrub it from the address bar & browser history so Ctrl+H never leaks the key.
       const hash = buildInviteHash(rawSecret, hasPass);
       const inviteUrl = `${getBaseShareUrl()}${hash}`;
-      if (updateUrlHash && typeof window !== 'undefined') {
-        if (viewRef.current === 'landing') {
-          window.history.pushState({ anonchatSession: true }, '', `${window.location.pathname}${hash}`);
+      if (typeof window !== 'undefined') {
+        if (pushNewHistory && viewRef.current === 'landing') {
+          window.history.pushState({ anonchatSession: true }, '', `${window.location.pathname}#private`);
           pushedHistoryRef.current = true;
         } else {
-          window.history.replaceState({ anonchatSession: true }, '', `${window.location.pathname}${hash}`);
+          window.history.replaceState({ anonchatSession: true }, '', `${window.location.pathname}#private`);
         }
       }
 
@@ -410,6 +410,8 @@ export function App() {
     if (typeof window !== 'undefined' && window.location.hash) {
       const invite = parseInviteHash(window.location.hash);
       if (invite) {
+        // Immediately scrub secret #r= key from address bar even while waiting for passphrase entry
+        window.history.replaceState(null, '', `${window.location.pathname}#private`);
         if (invite.hasPassphrase) {
           setPendingPassJoin({ roomSecret: invite.roomSecret });
           setView('passphrase');
@@ -488,25 +490,6 @@ export function App() {
   }, [autoVeil]);
 
   const connectedRelays = relayStatuses.filter((r) => r.state === 'connected').length;
-
-  const handleToggleHideHash = () => {
-    if (typeof window === 'undefined' || !sessionMetaRef.current?.inviteUrl) return;
-    if (!hashHidden) {
-      window.history.replaceState(null, '', window.location.pathname);
-      setHashHidden(true);
-      showToast(t.hashHiddenToast);
-    } else {
-      const idx = sessionMetaRef.current.inviteUrl.indexOf('#');
-      if (idx >= 0) {
-        window.history.replaceState(
-          null,
-          '',
-          `${window.location.pathname}${sessionMetaRef.current.inviteUrl.slice(idx)}`
-        );
-      }
-      setHashHidden(false);
-    }
-  };
 
   const handleCopyInvite = async () => {
     const url = sessionMetaRef.current?.inviteUrl;
@@ -802,8 +785,6 @@ export function App() {
           inviteUrl={sessionMetaRef.current.inviteUrl}
           isPublic={sessionMetaRef.current.mode === 'public'}
           hasPassphrase={sessionMetaRef.current.hasPassphrase}
-          hashHidden={hashHidden}
-          onToggleHideHash={handleToggleHideHash}
           onCopy={() => void handleCopyInvite()}
           onClose={() => setModal(null)}
         />

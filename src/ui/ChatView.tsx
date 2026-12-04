@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Locale, Translations } from '../i18n/translations';
 import type { ChatMessage, RoomSnapshot } from '../network/roomEngine';
 import type { VoiceSnapshot } from '../network/voiceEngine';
-import { prepareOutgoingFile } from '../protocol/media';
+import { isExifStrippableImageMime, prepareOutgoingFile } from '../protocol/media';
 import { SpamGuard, type SpamReason } from '../protocol/spamGuard';
 import {
   MAX_FILE_BYTES,
@@ -86,6 +86,9 @@ export function ChatView(props: ChatViewProps) {
   const [text, setText] = useState('');
   const [ttl, setTtl] = useState<TtlOption>(() => (isPublic ? PUBLIC_ROOM_FIXED_TTL : 0));
   const [voiceBarOpen, setVoiceBarOpen] = useState(false);
+  const [voiceConfirmOpen, setVoiceConfirmOpen] = useState(false);
+  const [typingEnabled, setTypingEnabled] = useState(false);
+  const [pendingNonImageFile, setPendingNonImageFile] = useState<File | null>(null);
   const [now, setNow] = useState(Date.now());
   const [isSendingFile, setIsSendingFile] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -100,6 +103,8 @@ export function ChatView(props: ChatViewProps) {
     setTtl(snapshot.mode === 'public' ? PUBLIC_ROOM_FIXED_TTL : 0);
     spamGuardRef.current.reset();
     setSpamNotice(null);
+    setVoiceConfirmOpen(false);
+    setPendingNonImageFile(null);
   }, [snapshot.mode, snapshot.roomTagShort]);
 
   useEffect(() => {
@@ -145,8 +150,7 @@ export function ChatView(props: ChatViewProps) {
     }
   };
 
-  const handlePickedFile = async (file: File | null | undefined) => {
-    if (!file) return;
+  const sendVerifiedFile = async (file: File) => {
     const check = spamGuardRef.current.checkAndRecordFile();
     if (!check.allowed && check.reason && check.retryAfterMs) {
       setSpamNotice({ reason: check.reason, until: Date.now() + check.retryAfterMs });
@@ -155,9 +159,6 @@ export function ChatView(props: ChatViewProps) {
     }
     setIsSendingFile(true);
     try {
-      if (!file.type.startsWith('image/') && file.size > MAX_FILE_BYTES) {
-        throw new Error(t.fileLimitError(Math.round(MAX_FILE_BYTES / 1024)));
-      }
       await props.onSendFile(file, ttl);
     } catch (err) {
       props.onToast(err instanceof Error ? err.message : t.fileSendError, true);
@@ -165,6 +166,22 @@ export function ChatView(props: ChatViewProps) {
       setIsSendingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
+
+  const handlePickedFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/') && file.size > MAX_FILE_BYTES) {
+      props.onToast(t.fileLimitError(Math.round(MAX_FILE_BYTES / 1024)), true);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    // Non-image files (PDF/DOCX/ZIP/etc.) cannot have internal author metadata stripped -> explicit consent
+    if (!isExifStrippableImageMime(file.type)) {
+      setPendingNonImageFile(file);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    await sendVerifiedFile(file);
   };
 
   const handlePaste = (e: ClipboardEvent) => {
@@ -428,7 +445,7 @@ export function ChatView(props: ChatViewProps) {
                   type="button"
                   class="btn btn-sm btn-primary"
                   disabled={voice.joining}
-                  onClick={() => void props.onJoinVoice()}
+                  onClick={() => setVoiceConfirmOpen((v) => !v)}
                 >
                   <IconMic size={13} />
                   {voice.joining ? t.voiceJoiningBtn : t.voiceJoinBtn}
@@ -436,6 +453,34 @@ export function ChatView(props: ChatViewProps) {
               </>
             )}
           </div>
+
+          {!voice.joined && voiceConfirmOpen && (
+            <div class="callout callout-warn" style={{ marginTop: '4px' }}>
+              <strong>{t.voiceConfirmTitle}</strong>
+              <span>{t.voiceConfirmBody}</span>
+              <div class="row">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  disabled={voice.joining}
+                  onClick={() => {
+                    setVoiceConfirmOpen(false);
+                    void props.onJoinVoice();
+                  }}
+                >
+                  <IconMic size={13} />
+                  {t.voiceConfirmProceed}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost"
+                  onClick={() => setVoiceConfirmOpen(false)}
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div class="voice-note">
             {t.voiceNotePrefix}
@@ -508,6 +553,33 @@ export function ChatView(props: ChatViewProps) {
         </div>
       )}
 
+      {pendingNonImageFile && (
+        <div class="callout callout-warn" style={{ margin: '0 16px 8px' }}>
+          <strong>{t.fileMetaWarnTitle}</strong>
+          <span>{t.fileMetaWarnBody(Math.max(1, Math.round(pendingNonImageFile.size / 1024)))}</span>
+          <div class="row">
+            <button
+              type="button"
+              class="btn btn-sm btn-primary"
+              onClick={() => {
+                const file = pendingNonImageFile;
+                setPendingNonImageFile(null);
+                void sendVerifiedFile(file);
+              }}
+            >
+              {t.fileMetaProceed}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              onClick={() => setPendingNonImageFile(null)}
+            >
+              {t.cancel}
+            </button>
+          </div>
+        </div>
+      )}
+
       <form class="composer" onSubmit={handleSubmit}>
         <div class="composer-toolbar">
           <div class="row">
@@ -526,6 +598,19 @@ export function ChatView(props: ChatViewProps) {
             >
               <IconPaperclip size={13} />
               {isSendingFile ? t.attachEncrypting : t.attachBtn}
+            </button>
+
+            <button
+              type="button"
+              class={`btn btn-sm ${typingEnabled ? '' : 'btn-ghost'}`}
+              onClick={() => {
+                const next = !typingEnabled;
+                setTypingEnabled(next);
+                if (!next) props.onTyping(false);
+              }}
+              title={t.typingToggleTitle}
+            >
+              {typingEnabled ? t.typingToggleOn : t.typingToggleOff}
             </button>
 
             {isPublic ? (
@@ -565,7 +650,9 @@ export function ChatView(props: ChatViewProps) {
             onInput={(e) => {
               const val = (e.target as HTMLTextAreaElement).value;
               setText(val);
-              props.onTyping(val.trim().length > 0);
+              if (typingEnabled) {
+                props.onTyping(val.trim().length > 0);
+              }
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
