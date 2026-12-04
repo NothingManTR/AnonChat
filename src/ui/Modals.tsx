@@ -282,8 +282,15 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
               diskte saklamaz.
             </li>
             <li>
-              <strong>Eşler Arası IP Gizliliği:</strong> Doğrudan WebRTC P2P yerine relay katmanı
-              kullanıldığı için sohbet ettiğin diğer kullanıcılar senin IP adresini göremez.
+              <strong>Eşler Arası IP Gizliliği (Metin Sohbeti):</strong> Metin sohbetinde doğrudan
+              WebRTC P2P yerine relay katmanı kullanıldığı için sohbet ettiğin diğer kullanıcılar
+              senin IP adresini göremez.
+            </li>
+            <li>
+              <strong>Genel Odalarda Otomatik Geçmiş Silme &amp; Kayıtsız Sesli Sohbet:</strong>{' '}
+              Açık konu odalarındaki tüm mesajlar en fazla 10 dk (varsayılan 5 dk) içinde otomatik
+              silinir. İsteğe bağlı sesli sohbet DTLS-SRTP şifreli WebRTC ses akışı kullanır ve
+              sinyallemesi odanın AES-256-GCM anahtarıyla şifrelenir.
             </li>
             <li>
               <strong>Otomatik EXIF Temizliği &amp; URL #Hash Koruması:</strong> Paylaşılan
@@ -294,12 +301,15 @@ export function SecurityModelModal(props: SecurityModelModalProps) {
         </div>
 
         <div class="warn-callout">
-          <strong>⚠️ Bilinen Ağ Sınırı (Şeffaf Bilgilendirme):</strong>
+          <strong>⚠️ Bilinen Ağ Sınırları (Şeffaf Bilgilendirme):</strong>
           <div style={{ marginTop: '6px' }}>
-            Genel Nostr relay&apos;leri mesaj içeriklerini <strong>asla okuyamaz</strong> ve
+            1) Genel Nostr relay&apos;leri mesaj içeriklerini <strong>asla okuyamaz</strong> ve
             saklamaz; ancak ağ (TCP/WebSocket) düzeyinde bağlantı kuran cihazın{' '}
-            <strong>IP adresini görebilir</strong>. Ağ düzeyinde de tam anonimlik gerekiyorsa{' '}
-            <strong>VPN</strong> veya <strong>Tor Browser</strong> üzerinden kullanmanız önerilir.
+            <strong>IP adresini görebilir</strong>.
+            <br />
+            2) İsteğe bağlı <strong>Sesli Sohbet</strong> WebRTC P2P üzerinden doğrudan aktığı için
+            yalnızca sesli aramaya katılan eşler birbirinin IP adresini görebilir. Ağ düzeyinde de
+            tam anonimlik için <strong>VPN</strong> veya <strong>Tor Browser</strong> önerilir.
           </div>
         </div>
 

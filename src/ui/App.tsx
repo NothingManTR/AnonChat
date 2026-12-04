@@ -18,6 +18,7 @@ import {
 } from '../network/matchmaker';
 import { NostrRelayPool } from '../network/relayPool';
 import { RoomEngine, type RoomSnapshot } from '../network/roomEngine';
+import { VoiceEngine, type VoiceSnapshot } from '../network/voiceEngine';
 import type { RelayStatus } from '../network/transport';
 import { prepareOutgoingFile } from '../protocol/media';
 import { sanitizeNickname, type RoomMode } from '../protocol/types';
@@ -55,6 +56,8 @@ export function App() {
 
   const engineRef = useRef<RoomEngine | null>(null);
   const unsubEngineRef = useRef<(() => void) | null>(null);
+  const voiceRef = useRef<VoiceEngine | null>(null);
+  const unsubVoiceRef = useRef<(() => void) | null>(null);
   const matchmakerRef = useRef<RandomMatchmaker | null>(null);
   const unsubMatchmakerRef = useRef<(() => void) | null>(null);
   const sessionMetaRef = useRef<ActiveSessionMeta | null>(null);
@@ -67,6 +70,15 @@ export function App() {
     poolRef.current!.getStatuses()
   );
   const [roomSnapshot, setRoomSnapshot] = useState<RoomSnapshot | null>(null);
+  const [voiceSnapshot, setVoiceSnapshot] = useState<VoiceSnapshot>({
+    joined: false,
+    joining: false,
+    muted: false,
+    deafened: false,
+    localSpeaking: false,
+    participants: [],
+    error: null,
+  });
   const [matchSnapshot, setMatchSnapshot] = useState<MatchmakerSnapshot | null>(null);
   const [pendingPassJoin, setPendingPassJoin] = useState<PendingPassphraseJoin | null>(null);
   const [unlockPassInput, setUnlockPassInput] = useState('');
@@ -84,6 +96,27 @@ export function App() {
   }, []);
 
   const teardownRoom = useCallback(async (notifyPeers: boolean) => {
+    if (unsubVoiceRef.current) {
+      unsubVoiceRef.current();
+      unsubVoiceRef.current = null;
+    }
+    if (voiceRef.current) {
+      if (notifyPeers) {
+        await voiceRef.current.leave(true);
+      }
+      voiceRef.current.destroy();
+      voiceRef.current = null;
+    }
+    setVoiceSnapshot({
+      joined: false,
+      joining: false,
+      muted: false,
+      deafened: false,
+      localSpeaking: false,
+      participants: [],
+      error: null,
+    });
+
     if (unsubEngineRef.current) {
       unsubEngineRef.current();
       unsubEngineRef.current = null;
@@ -144,6 +177,11 @@ export function App() {
 
       engineRef.current = engine;
       unsubEngineRef.current = engine.onChange((snap) => setRoomSnapshot(snap));
+
+      const voice = new VoiceEngine(engine);
+      voiceRef.current = voice;
+      unsubVoiceRef.current = voice.onChange((vSnap) => setVoiceSnapshot(vSnap));
+
       setView('chat');
       setHashHidden(false);
     },
@@ -345,6 +383,7 @@ export function App() {
     }
 
     const onUnload = () => {
+      voiceRef.current?.destroy();
       engineRef.current?.destroy();
       matchmakerRef.current?.stop();
       pool.disconnectAll();
@@ -603,6 +642,7 @@ export function App() {
         {view === 'chat' && roomSnapshot && (
           <ChatView
             snapshot={roomSnapshot}
+            voice={voiceSnapshot}
             connectedRelayCount={connectedRelays}
             totalRelayCount={relayStatuses.length}
             onSendText={async (txt, ttl) => {
@@ -616,6 +656,23 @@ export function App() {
               }
             }}
             onTyping={(isTyping) => engineRef.current?.sendTyping(isTyping)}
+            onJoinVoice={async () => {
+              try {
+                await voiceRef.current?.join();
+                showToast('🎙️ Geçici sesli sohbete katıldın (kayıt yok).');
+              } catch (err) {
+                showToast(
+                  err instanceof Error ? err.message : 'Sesli sohbete bağlanılamadı.',
+                  true
+                );
+              }
+            }}
+            onLeaveVoice={async () => {
+              await voiceRef.current?.leave(true);
+              showToast('📞 Sesli sohbetten ayrıldın, mikrofon kapatıldı.');
+            }}
+            onToggleMute={() => voiceRef.current?.toggleMute()}
+            onToggleDeafen={() => voiceRef.current?.toggleDeafen()}
             onOpenInvite={
               sessionMetaRef.current?.inviteUrl ? () => setModal('invite') : undefined
             }

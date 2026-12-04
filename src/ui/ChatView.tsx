@@ -1,15 +1,28 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChatMessage, RoomSnapshot } from '../network/roomEngine';
+import type { VoiceSnapshot } from '../network/voiceEngine';
 import { prepareOutgoingFile } from '../protocol/media';
-import { MAX_FILE_BYTES, MAX_MESSAGE_LENGTH, TTL_OPTIONS, type TtlOption } from '../protocol/types';
+import {
+  MAX_FILE_BYTES,
+  MAX_MESSAGE_LENGTH,
+  PUBLIC_ROOM_DEFAULT_TTL,
+  PUBLIC_TTL_OPTIONS,
+  TTL_OPTIONS,
+  type TtlOption,
+} from '../protocol/types';
 
 interface ChatViewProps {
   snapshot: RoomSnapshot;
+  voice: VoiceSnapshot;
   connectedRelayCount: number;
   totalRelayCount: number;
   onSendText: (text: string, ttl: TtlOption) => Promise<void>;
   onSendFile: (file: File, ttl: TtlOption) => Promise<void>;
   onTyping: (isTyping: boolean) => void;
+  onJoinVoice: () => Promise<void>;
+  onLeaveVoice: () => Promise<void>;
+  onToggleMute: () => void;
+  onToggleDeafen: () => void;
   onOpenInvite?: () => void;
   onOpenSas: () => void;
   onNextRandomMatch?: () => void;
@@ -31,13 +44,16 @@ function ttlLabel(ttl: TtlOption): string {
   if (ttl === 0) return 'Süre: Oturum';
   if (ttl === 30) return '⏱ 30 sn';
   if (ttl === 120) return '⏱ 2 dk';
+  if (ttl === 300) return '⏱ 5 dk';
   return '⏱ 10 dk';
 }
 
 export function ChatView(props: ChatViewProps) {
-  const { snapshot } = props;
+  const { snapshot, voice } = props;
+  const isPublic = snapshot.mode === 'public';
   const [text, setText] = useState('');
-  const [ttl, setTtl] = useState<TtlOption>(0);
+  const [ttl, setTtl] = useState<TtlOption>(() => (isPublic ? PUBLIC_ROOM_DEFAULT_TTL : 0));
+  const [voiceBarOpen, setVoiceBarOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [isSendingFile, setIsSendingFile] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -45,6 +61,11 @@ export function ChatView(props: ChatViewProps) {
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Sync default TTL when switching room mode
+  useEffect(() => {
+    setTtl(snapshot.mode === 'public' ? PUBLIC_ROOM_DEFAULT_TTL : 0);
+  }, [snapshot.mode]);
 
   // Tick every second to smoothly update TTL countdowns
   useEffect(() => {
@@ -224,6 +245,19 @@ export function ChatView(props: ChatViewProps) {
         </div>
 
         <div class="chat-header-actions">
+          <button
+            type="button"
+            class={`btn btn-sm ${voice.joined ? 'btn-primary' : snapshot.voicePeers.length > 0 ? 'btn-blue' : ''}`}
+            onClick={() => setVoiceBarOpen((open) => !open)}
+            title="Geçici sesli sohbet (WebRTC Audio — kayıt yok)"
+          >
+            {voice.joined
+              ? `🎙️ Sesli (${voice.participants.length})`
+              : snapshot.voicePeers.length > 0
+                ? `🎙️ Sesli (${snapshot.voicePeers.length})`
+                : '🎙️ Sesli'}
+          </button>
+
           {props.onOpenInvite && (
             <button type="button" class="btn btn-sm btn-primary" onClick={props.onOpenInvite}>
               🔗 Davet &amp; QR
@@ -244,8 +278,100 @@ export function ChatView(props: ChatViewProps) {
 
       {snapshot.mode === 'public' && (
         <div class="open-room-banner">
-          ⚠️ <strong>Açık Oda:</strong> Bu oda adını bilen herkes mesajları okuyabilir. Özel ve
-          gizli görüşmeler için <strong>Özel Şifreli Oda</strong> oluşturun.
+          ⚠️ <strong>Açık Oda:</strong> Bu oda adını bilen herkes mesajları okuyabilir.{' '}
+          <strong>⏱️ Otomatik Geçmiş Temizliği:</strong> Genel odalardaki tüm mesajlar ve dosyalar
+          en fazla <strong>10 dk</strong> (varsayılan 5 dk) içinde bellekten otomatik silinir.
+        </div>
+      )}
+
+      {(voiceBarOpen || voice.joined || snapshot.voicePeers.length > 0) && (
+        <div class={`voice-bar ${voice.joined ? 'voice-active' : ''}`}>
+          <div class="voice-bar-top">
+            {voice.joined ? (
+              <>
+                <div class="voice-participants">
+                  <span class="pill pill-green">🎙️ Sesli Sohbet Aktif</span>
+                  {voice.participants.map((p) => (
+                    <span
+                      key={p.pubkey}
+                      class={`voice-chip ${p.speaking ? 'speaking' : ''} ${p.muted ? 'muted' : ''}`}
+                    >
+                      <span
+                        class={`dot ${
+                          p.state === 'connected'
+                            ? 'dot-green'
+                            : p.state === 'failed'
+                              ? 'dot-red'
+                              : 'dot-amber'
+                        }`}
+                      />
+                      {p.isSelf ? `${p.name} (Sen)` : p.name}
+                      {p.muted ? ' 🔇' : p.speaking ? ' 🔊' : ''}
+                    </span>
+                  ))}
+                </div>
+                <div class="row">
+                  <button
+                    type="button"
+                    class={`btn btn-sm ${voice.muted ? 'btn-danger' : ''}`}
+                    onClick={props.onToggleMute}
+                  >
+                    {voice.muted ? '🔇 Mikrofon Kapalı' : '🎙️ Sustur'}
+                  </button>
+                  <button
+                    type="button"
+                    class={`btn btn-sm ${voice.deafened ? 'btn-danger' : ''}`}
+                    onClick={props.onToggleDeafen}
+                  >
+                    {voice.deafened ? '🔇 Ses Kapalı' : '🔊 Hoparlör'}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-danger"
+                    onClick={() => void props.onLeaveVoice()}
+                  >
+                    📞 Ayrıl
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div class="voice-participants">
+                  <strong style={{ fontSize: '13px' }}>🎙️ Geçici Sesli Sohbet</strong>
+                  {snapshot.voicePeers.length > 0 ? (
+                    snapshot.voicePeers.map((vp) => (
+                      <span key={vp.pubkey} class="voice-chip">
+                        <span class="dot dot-green" />
+                        {vp.name} {vp.muted ? '🔇' : '🎙️'}
+                      </span>
+                    ))
+                  ) : (
+                    <span style={{ fontSize: '12.5px', color: 'var(--text-1)' }}>
+                      Kayıtsız · DTLS-SRTP şifreli WebRTC ses kanalı
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  disabled={voice.joining}
+                  onClick={() => void props.onJoinVoice()}
+                >
+                  {voice.joining ? '⏳ Mikrofon açılıyor...' : '🎙️ Sesliye Katıl'}
+                </button>
+              </>
+            )}
+          </div>
+
+          <div class="voice-note">
+            ℹ️ Sesli sinyalleme odanın <strong>AES-256-GCM</strong> anahtarıyla şifrelenir ve kayıt
+            tutulmaz. WebRTC P2P doğası gereği yalnızca sesli aramaya katılan eşler ağ düzeyinde
+            birbirinin IP adresini görebilir (VPN önerilir).
+          </div>
+
+          {voice.error && (
+            <div style={{ fontSize: '12px', color: '#fca5a5' }}>⚠️ {voice.error}</div>
+          )}
         </div>
       )}
 
@@ -326,7 +452,7 @@ export function ChatView(props: ChatViewProps) {
               onChange={(e) => setTtl(Number((e.target as HTMLSelectElement).value) as TtlOption)}
               aria-label="Mesaj kendi kendini imha süresi"
             >
-              {TTL_OPTIONS.map((opt) => (
+              {(isPublic ? PUBLIC_TTL_OPTIONS : TTL_OPTIONS).map((opt) => (
                 <option key={opt} value={opt}>
                   {ttlLabel(opt)}
                 </option>

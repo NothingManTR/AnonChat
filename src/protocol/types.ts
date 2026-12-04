@@ -11,9 +11,21 @@ export const CHUNK_SIZE_BYTES = 24 * 1024; // 24 KB raw -> ~32 KB base64 -> well
 export const EVENT_TIME_SKEW_SEC = 120;
 
 export type RoomMode = 'private' | 'public' | 'random';
-export type TtlOption = 0 | 30 | 120 | 600;
+export type TtlOption = 0 | 30 | 120 | 300 | 600;
 
-export const TTL_OPTIONS: readonly TtlOption[] = [0, 30, 120, 600] as const;
+export const TTL_OPTIONS: readonly TtlOption[] = [0, 30, 120, 300, 600] as const;
+export const PUBLIC_TTL_OPTIONS: readonly TtlOption[] = [30, 120, 300, 600] as const;
+export const PUBLIC_ROOM_DEFAULT_TTL: TtlOption = 300; // 5 minutes default auto-wipe in public rooms
+export const PUBLIC_ROOM_MAX_TTL: TtlOption = 600; // 10 minutes hard ceiling in public rooms
+export const MAX_VOICE_PEERS = 8;
+
+export function resolveEffectiveTtl(mode: RoomMode, requested: TtlOption): TtlOption {
+  if (mode !== 'public') return requested;
+  if (requested === 0 || requested > PUBLIC_ROOM_MAX_TTL) {
+    return PUBLIC_ROOM_DEFAULT_TTL;
+  }
+  return requested;
+}
 
 export interface ChatWireMessage {
   type: 'chat';
@@ -73,6 +85,28 @@ export interface FileChunkWireMessage {
   ts: number;
 }
 
+export interface VoiceStateWireMessage {
+  type: 'voice_state';
+  active: boolean;
+  muted: boolean;
+  senderName: string;
+  ts: number;
+}
+
+export interface VoiceSignalWireMessage {
+  type: 'voice_signal';
+  toPubkey: string;
+  signalType: 'offer' | 'answer' | 'ice';
+  sdp?: string;
+  candidate?: {
+    candidate?: string;
+    sdpMid?: string | null;
+    sdpMLineIndex?: number | null;
+    usernameFragment?: string | null;
+  };
+  ts: number;
+}
+
 export type WireMessage =
   | ChatWireMessage
   | TypingWireMessage
@@ -80,7 +114,9 @@ export type WireMessage =
   | LeaveWireMessage
   | HandshakeAckWireMessage
   | FileMetaWireMessage
-  | FileChunkWireMessage;
+  | FileChunkWireMessage
+  | VoiceStateWireMessage
+  | VoiceSignalWireMessage;
 
 export interface LobbySeekPacket {
   type: 'seek';
@@ -120,7 +156,7 @@ function isNonEmptyString(value: unknown, maxLen: number): value is string {
 }
 
 function isValidTtl(value: unknown): value is TtlOption {
-  return value === 0 || value === 30 || value === 120 || value === 600;
+  return value === 0 || value === 30 || value === 120 || value === 300 || value === 600;
 }
 
 function isFiniteTimestamp(value: unknown): value is number {
@@ -263,6 +299,59 @@ export function parseWireMessage(raw: unknown): WireMessage | null {
         fileId: raw.fileId,
         index: raw.index,
         data: raw.data,
+        ts: raw.ts,
+      };
+    }
+
+    case 'voice_state': {
+      if (
+        typeof raw.active !== 'boolean' ||
+        typeof raw.muted !== 'boolean' ||
+        !isNonEmptyString(raw.senderName, MAX_NICKNAME_LENGTH)
+      ) {
+        return null;
+      }
+      return {
+        type: 'voice_state',
+        active: raw.active,
+        muted: raw.muted,
+        senderName: sanitizeNickname(raw.senderName),
+        ts: raw.ts,
+      };
+    }
+
+    case 'voice_signal': {
+      if (
+        !isNonEmptyString(raw.toPubkey, 128) ||
+        (raw.signalType !== 'offer' && raw.signalType !== 'answer' && raw.signalType !== 'ice')
+      ) {
+        return null;
+      }
+      if ((raw.signalType === 'offer' || raw.signalType === 'answer') && !isNonEmptyString(raw.sdp, 24_000)) {
+        return null;
+      }
+      if (raw.signalType === 'ice' && (!isRecord(raw.candidate) || typeof raw.candidate.candidate !== 'string')) {
+        return null;
+      }
+      return {
+        type: 'voice_signal',
+        toPubkey: raw.toPubkey,
+        signalType: raw.signalType,
+        sdp: typeof raw.sdp === 'string' ? raw.sdp : undefined,
+        candidate: isRecord(raw.candidate)
+          ? {
+              candidate: typeof raw.candidate.candidate === 'string' ? raw.candidate.candidate : undefined,
+              sdpMid: typeof raw.candidate.sdpMid === 'string' || raw.candidate.sdpMid === null ? raw.candidate.sdpMid : undefined,
+              sdpMLineIndex:
+                typeof raw.candidate.sdpMLineIndex === 'number' || raw.candidate.sdpMLineIndex === null
+                  ? raw.candidate.sdpMLineIndex
+                  : undefined,
+              usernameFragment:
+                typeof raw.candidate.usernameFragment === 'string' || raw.candidate.usernameFragment === null
+                  ? raw.candidate.usernameFragment
+                  : undefined,
+            }
+          : undefined,
         ts: raw.ts,
       };
     }

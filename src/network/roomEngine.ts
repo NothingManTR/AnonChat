@@ -5,9 +5,11 @@ import {
   EVENT_TIME_SKEW_SEC,
   NOSTR_KIND_ROOM,
   parseWireMessage,
+  resolveEffectiveTtl,
   sanitizeNickname,
   type RoomMode,
   type TtlOption,
+  type VoiceSignalWireMessage,
   type WireMessage,
 } from '../protocol/types';
 import type { RelayTransport, SignedNostrEvent } from './transport';
@@ -42,6 +44,18 @@ export interface PeerInfo {
   lastSeen: number;
 }
 
+export interface VoicePeerSummary {
+  pubkey: string;
+  name: string;
+  muted: boolean;
+  lastSeen: number;
+}
+
+export interface VoiceSignalHandlers {
+  onVoiceState: (pubkey: string, name: string, active: boolean, muted: boolean) => void;
+  onVoiceSignal: (fromPubkey: string, signal: VoiceSignalWireMessage) => void;
+}
+
 export interface IncomingTransferProgress {
   fileId: string;
   name: string;
@@ -58,6 +72,7 @@ export interface RoomSnapshot {
   roomTagShort: string;
   messages: ChatMessage[];
   peers: PeerInfo[];
+  voicePeers: VoicePeerSummary[];
   typingNames: string[];
   incomingTransfers: IncomingTransferProgress[];
   peerLeft: boolean;
@@ -113,9 +128,14 @@ export class RoomEngine {
   private readonly messages: ChatMessage[] = [];
   private readonly seenMessageIds = new Set<string>();
   private readonly peers = new Map<string, PeerInfo>();
+  private readonly voicePeers = new Map<string, VoicePeerSummary>();
   private readonly typingPeers = new Map<string, { name: string; until: number }>();
   private readonly incomingTransfers = new Map<string, IncomingTransferProgress>();
   private readonly listeners = new Set<(snapshot: RoomSnapshot) => void>();
+
+  private voiceHandlers: VoiceSignalHandlers | null = null;
+  private localVoiceActive = false;
+  private localVoiceMuted = false;
 
   private unsubscribeRelay: (() => void) | null = null;
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
@@ -160,12 +180,62 @@ export class RoomEngine {
     this.presenceTimer = setInterval(() => {
       if (this.destroyed) return;
       void this.sendWire({ type: 'presence', senderName: this.nickname, ts: Date.now() });
+      if (this.localVoiceActive) {
+        void this.sendWire({
+          type: 'voice_state',
+          active: true,
+          muted: this.localVoiceMuted,
+          senderName: this.nickname,
+          ts: Date.now(),
+        });
+      }
     }, presenceIntervalMs);
 
     this.sweepTimer = setInterval(() => {
       if (this.destroyed) return;
       this.sweepTimers();
     }, ttlSweepIntervalMs);
+  }
+
+  get selfPubkey(): string {
+    return this.transport.identity.publicKey;
+  }
+
+  get currentNickname(): string {
+    return this.nickname;
+  }
+
+  registerVoiceHandlers(handlers: VoiceSignalHandlers | null): void {
+    this.voiceHandlers = handlers;
+  }
+
+  async sendVoiceState(active: boolean, muted: boolean): Promise<void> {
+    this.localVoiceActive = active;
+    this.localVoiceMuted = muted;
+    if (this.destroyed) return;
+    await this.sendWire({
+      type: 'voice_state',
+      active,
+      muted,
+      senderName: this.nickname,
+      ts: Date.now(),
+    });
+  }
+
+  async sendVoiceSignal(
+    toPubkey: string,
+    signalType: 'offer' | 'answer' | 'ice',
+    data: { sdp?: string; candidate?: VoiceSignalWireMessage['candidate'] }
+  ): Promise<void> {
+    if (this.destroyed) return;
+    await this.sendWire({
+      type: 'voice_signal',
+      toPubkey,
+      signalType,
+      sdp: data.sdp,
+      candidate: data.candidate,
+      ts: Date.now(),
+    });
   }
 
   setNickname(raw: string): void {
@@ -203,6 +273,7 @@ export class RoomEngine {
       roomTagShort: this.material.roomTag.slice(0, 10),
       messages: [...this.messages],
       peers: Array.from(this.peers.values()),
+      voicePeers: Array.from(this.voicePeers.values()),
       typingNames,
       incomingTransfers: Array.from(this.incomingTransfers.values()),
       peerLeft: this.peerLeft,
@@ -262,6 +333,7 @@ export class RoomEngine {
     if (!text || this.destroyed) return;
     const now = Date.now();
     const id = randomId(12);
+    const effectiveTtl = resolveEffectiveTtl(this.mode, ttl);
 
     this.pushMessage({
       id,
@@ -271,8 +343,8 @@ export class RoomEngine {
       isSelf: true,
       text,
       ts: now,
-      ttl,
-      expiresAt: ttl > 0 ? now + ttl * 1000 : null,
+      ttl: effectiveTtl,
+      expiresAt: effectiveTtl > 0 ? now + effectiveTtl * 1000 : null,
     });
 
     await this.sendWire({
@@ -280,7 +352,7 @@ export class RoomEngine {
       id,
       text,
       senderName: this.nickname,
-      ttl,
+      ttl: effectiveTtl,
       ts: now,
     });
   }
@@ -291,6 +363,7 @@ export class RoomEngine {
     const id = randomId(12);
     const fileId = randomId(10);
     const isImage = prepared.mime.startsWith('image/');
+    const effectiveTtl = resolveEffectiveTtl(this.mode, ttl);
 
     const copyBytes = new Uint8Array(new ArrayBuffer(prepared.bytes.byteLength));
     copyBytes.set(prepared.bytes);
@@ -314,8 +387,8 @@ export class RoomEngine {
         bytes: copyBytes,
       },
       ts: now,
-      ttl,
-      expiresAt: ttl > 0 ? now + ttl * 1000 : null,
+      ttl: effectiveTtl,
+      expiresAt: effectiveTtl > 0 ? now + effectiveTtl * 1000 : null,
     });
 
     await this.sendWire({
@@ -329,7 +402,7 @@ export class RoomEngine {
       sha256: prepared.sha256,
       exifStripped: prepared.exifStripped,
       senderName: this.nickname,
-      ttl,
+      ttl: effectiveTtl,
       ts: now,
     });
 
@@ -396,8 +469,17 @@ export class RoomEngine {
         const existed = this.peers.has(ev.pubkey);
         this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
         if (!existed) {
-          // Reply with our own presence so newly joined peer immediately sees us
+          // Reply with our own presence (and voice state if active) so newly joined peer immediately sees us
           void this.sendWire({ type: 'presence', senderName: this.nickname, ts: now });
+          if (this.localVoiceActive) {
+            void this.sendWire({
+              type: 'voice_state',
+              active: true,
+              muted: this.localVoiceMuted,
+              senderName: this.nickname,
+              ts: now,
+            });
+          }
         }
         this.emit();
         break;
@@ -406,6 +488,9 @@ export class RoomEngine {
       case 'leave': {
         this.peers.delete(ev.pubkey);
         this.typingPeers.delete(ev.pubkey);
+        if (this.voicePeers.delete(ev.pubkey)) {
+          this.voiceHandlers?.onVoiceState(ev.pubkey, msg.senderName, false, false);
+        }
         if (this.mode === 'random') {
           this.peerLeft = true;
           this.addSystemNotice(`${msg.senderName} sohbetten ayrıldı. Yeni biriyle eşleşebilirsin.`);
@@ -437,6 +522,7 @@ export class RoomEngine {
       case 'chat': {
         this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
         this.typingPeers.delete(ev.pubkey);
+        const effectiveTtl = resolveEffectiveTtl(this.mode, msg.ttl);
         this.pushMessage({
           id: msg.id,
           kind: 'text',
@@ -445,9 +531,32 @@ export class RoomEngine {
           isSelf: false,
           text: msg.text,
           ts: now,
-          ttl: msg.ttl,
-          expiresAt: msg.ttl > 0 ? now + msg.ttl * 1000 : null,
+          ttl: effectiveTtl,
+          expiresAt: effectiveTtl > 0 ? now + effectiveTtl * 1000 : null,
         });
+        break;
+      }
+
+      case 'voice_state': {
+        this.peers.set(ev.pubkey, { pubkey: ev.pubkey, name: msg.senderName, lastSeen: now });
+        if (msg.active) {
+          this.voicePeers.set(ev.pubkey, {
+            pubkey: ev.pubkey,
+            name: msg.senderName,
+            muted: msg.muted,
+            lastSeen: now,
+          });
+        } else {
+          this.voicePeers.delete(ev.pubkey);
+        }
+        this.voiceHandlers?.onVoiceState(ev.pubkey, msg.senderName, msg.active, msg.muted);
+        this.emit();
+        break;
+      }
+
+      case 'voice_signal': {
+        if (msg.toPubkey !== this.transport.identity.publicKey) return;
+        this.voiceHandlers?.onVoiceSignal(ev.pubkey, msg);
         break;
       }
 
@@ -491,6 +600,7 @@ export class RoomEngine {
       this.incomingTransfers.delete(fileId);
       const { meta, senderPubkey, bytes } = res.completed;
       const now = Date.now();
+      const effectiveTtl = resolveEffectiveTtl(this.mode, meta.ttl);
       const objectUrl = createBlobUrlSafe(bytes, meta.mime);
       this.pushMessage({
         id: meta.id,
@@ -510,8 +620,8 @@ export class RoomEngine {
           bytes,
         },
         ts: now,
-        ttl: meta.ttl,
-        expiresAt: meta.ttl > 0 ? now + meta.ttl * 1000 : null,
+        ttl: effectiveTtl,
+        expiresAt: effectiveTtl > 0 ? now + effectiveTtl * 1000 : null,
       });
     } else {
       const existing = this.incomingTransfers.get(fileId);
@@ -538,10 +648,17 @@ export class RoomEngine {
       }
     }
 
-    // 2. Evict stale peers
+    // 2. Evict stale peers & voice peers
     for (const [pk, peer] of this.peers) {
       if (now - peer.lastSeen > this.peerTimeoutMs) {
         this.peers.delete(pk);
+        changed = true;
+      }
+    }
+    for (const [pk, vp] of this.voicePeers) {
+      if (now - vp.lastSeen > this.peerTimeoutMs) {
+        this.voicePeers.delete(pk);
+        this.voiceHandlers?.onVoiceState(pk, vp.name, false, false);
         changed = true;
       }
     }
@@ -600,9 +717,13 @@ export class RoomEngine {
     this.messages.length = 0;
     this.seenMessageIds.clear();
     this.peers.clear();
+    this.voicePeers.clear();
     this.typingPeers.clear();
     this.incomingTransfers.clear();
     this.reassembler.clear();
+    this.voiceHandlers = null;
+    this.localVoiceActive = false;
+    this.localVoiceMuted = false;
     this.listeners.clear();
   }
 }

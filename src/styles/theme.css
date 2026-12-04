@@ -625,6 +625,65 @@ textarea {
   font-size: 12.5px;
 }
 
+.voice-bar {
+  padding: 10px 16px;
+  background: rgba(16, 185, 129, 0.06);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-bar.voice-active {
+  background: rgba(16, 185, 129, 0.11);
+  border-bottom-color: var(--accent-border);
+}
+
+.voice-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.voice-participants {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.voice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-1);
+  color: var(--text-0);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.voice-chip.speaking {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.28);
+  color: #a7f3d0;
+}
+
+.voice-chip.muted {
+  opacity: 0.72;
+}
+
+.voice-note {
+  font-size: 11.5px;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
 .sas-chip {
   font-family: var(--font-mono);
   font-size: 12px;

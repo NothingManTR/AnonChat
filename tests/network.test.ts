@@ -4,7 +4,9 @@ import { deriveRoomMaterial, generateRoomSecret } from '../src/crypto/e2ee';
 import { bytesToHex, randomBytes } from '../src/crypto/encoding';
 import { prepareRawBytesForTransfer } from '../src/protocol/media';
 import { RoomEngine } from '../src/network/roomEngine';
+import { VoiceEngine } from '../src/network/voiceEngine';
 import { RandomMatchmaker, type MatchResult } from '../src/network/matchmaker';
+import { PUBLIC_ROOM_DEFAULT_TTL } from '../src/protocol/types';
 import {
   createEphemeralIdentity,
   type EphemeralIdentity,
@@ -262,5 +264,186 @@ describe('RandomMatchmaker 1-1 ECDH Protocol Integration', () => {
 
     matcherA.stop();
     matcherB.stop();
+  });
+});
+
+describe('Public Room Auto-Expiring History & Encrypted Voice Signaling', () => {
+  it('enforces mandatory auto-expiry TTL on public room messages even when ttl=0 is sent', async () => {
+    const hub = new MockRelayHub();
+    const secret = generateRoomSecret();
+    const matA = await deriveRoomMaterial(secret);
+    const matB = await deriveRoomMaterial(secret);
+
+    const alice = new RoomEngine({
+      transport: new MockRelayClient(hub),
+      material: matA,
+      mode: 'public',
+      label: '#genel',
+      nickname: 'Alice',
+      presenceIntervalMs: 60_000,
+      ttlSweepIntervalMs: 60_000,
+    });
+    const bob = new RoomEngine({
+      transport: new MockRelayClient(hub),
+      material: matB,
+      mode: 'public',
+      label: '#genel',
+      nickname: 'Bob',
+      presenceIntervalMs: 60_000,
+      ttlSweepIntervalMs: 60_000,
+    });
+
+    await alice.sendText('Genel oda gecici mesaji', 0);
+    await waitFor(() => bob.getSnapshot().messages.some((m) => m.text === 'Genel oda gecici mesaji'));
+
+    const aliceMsg = alice.getSnapshot().messages.find((m) => m.text === 'Genel oda gecici mesaji')!;
+    const bobMsg = bob.getSnapshot().messages.find((m) => m.text === 'Genel oda gecici mesaji')!;
+
+    expect(aliceMsg.ttl).toBe(PUBLIC_ROOM_DEFAULT_TTL);
+    expect(aliceMsg.expiresAt).not.toBeNull();
+    expect(bobMsg.ttl).toBe(PUBLIC_ROOM_DEFAULT_TTL);
+    expect(bobMsg.expiresAt).not.toBeNull();
+
+    bob.sweepTimers(bobMsg.expiresAt! + 1);
+    expect(bob.getSnapshot().messages.some((m) => m.id === bobMsg.id)).toBe(false);
+
+    alice.destroy();
+    bob.destroy();
+  });
+
+  it('exchanges WebRTC voice offer/answer/ICE strictly encrypted over RoomEngine and stops mic on leave', async () => {
+    const hub = new MockRelayHub();
+    const secret = generateRoomSecret();
+    const matA = await deriveRoomMaterial(secret);
+    const matB = await deriveRoomMaterial(secret);
+
+    const roomA = new RoomEngine({
+      transport: new MockRelayClient(hub),
+      material: matA,
+      mode: 'private',
+      label: 'Sesli Oda',
+      nickname: 'Alice',
+      presenceIntervalMs: 60_000,
+      ttlSweepIntervalMs: 60_000,
+    });
+    const roomB = new RoomEngine({
+      transport: new MockRelayClient(hub),
+      material: matB,
+      mode: 'private',
+      label: 'Sesli Oda',
+      nickname: 'Bob',
+      presenceIntervalMs: 60_000,
+      ttlSweepIntervalMs: 60_000,
+    });
+
+    class FakeAudioTrack {
+      enabled = true;
+      stopped = false;
+      stop() {
+        this.stopped = true;
+      }
+    }
+
+    const tracksA: FakeAudioTrack[] = [];
+    const tracksB: FakeAudioTrack[] = [];
+    const createdPcs: FakePeerConnection[] = [];
+
+    class FakePeerConnection {
+      connectionState: RTCPeerConnectionState = 'new';
+      localDesc: RTCSessionDescriptionInit | null = null;
+      remoteDesc: RTCSessionDescriptionInit | null = null;
+      iceCandidates: RTCIceCandidateInit[] = [];
+      closed = false;
+      onicecandidate: ((ev: { candidate: RTCIceCandidateInit | null }) => void) | null = null;
+      ontrack: ((ev: unknown) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+
+      constructor() {
+        createdPcs.push(this);
+      }
+
+      addTrack() {}
+      async createOffer(): Promise<RTCSessionDescriptionInit> {
+        return { type: 'offer', sdp: 'v=0\r\nfake-offer-sdp' };
+      }
+      async createAnswer(): Promise<RTCSessionDescriptionInit> {
+        return { type: 'answer', sdp: 'v=0\r\nfake-answer-sdp' };
+      }
+      async setLocalDescription(desc: RTCSessionDescriptionInit) {
+        this.localDesc = desc;
+        queueMicrotask(() => {
+          this.onicecandidate?.({
+            candidate: { candidate: 'candidate:1 1 udp 2122260223 10.0.0.1 50000 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+          });
+        });
+      }
+      async setRemoteDescription(desc: RTCSessionDescriptionInit) {
+        this.remoteDesc = desc;
+        this.connectionState = 'connected';
+        this.onconnectionstatechange?.();
+      }
+      async addIceCandidate(c: RTCIceCandidateInit) {
+        this.iceCandidates.push(c);
+      }
+      close() {
+        this.closed = true;
+        this.connectionState = 'closed';
+      }
+    }
+
+    const voiceA = new VoiceEngine(roomA, {
+      getUserMedia: async () => {
+        const t = new FakeAudioTrack();
+        tracksA.push(t);
+        return { getAudioTracks: () => [t], getTracks: () => [t] } as unknown as MediaStream;
+      },
+      createPeerConnection: () => new FakePeerConnection() as unknown as RTCPeerConnection,
+      attachAudioElement: () => null,
+    });
+
+    const voiceB = new VoiceEngine(roomB, {
+      getUserMedia: async () => {
+        const t = new FakeAudioTrack();
+        tracksB.push(t);
+        return { getAudioTracks: () => [t], getTracks: () => [t] } as unknown as MediaStream;
+      },
+      createPeerConnection: () => new FakePeerConnection() as unknown as RTCPeerConnection,
+      attachAudioElement: () => null,
+    });
+
+    await voiceA.join();
+    await voiceB.join();
+
+    await waitFor(
+      () =>
+        voiceA.getSnapshot().participants.some((p) => !p.isSelf && p.state === 'connected') &&
+        voiceB.getSnapshot().participants.some((p) => !p.isSelf && p.state === 'connected') &&
+        createdPcs.every((pc) => pc.iceCandidates.length >= 1),
+      2000
+    );
+
+    // Verify wire events NEVER leak SDP or ICE candidates in plaintext
+    for (const ev of hub.publishedEvents) {
+      expect(ev.content.startsWith('v1.')).toBe(true);
+      expect(ev.content).not.toContain('fake-offer-sdp');
+      expect(ev.content).not.toContain('candidate:1');
+    }
+
+    // Mute propagation check
+    voiceA.toggleMute();
+    expect(tracksA[0].enabled).toBe(false);
+    await waitFor(() =>
+      voiceB.getSnapshot().participants.some((p) => !p.isSelf && p.muted === true)
+    );
+
+    // Leave stops mic tracks & closes RTCPeerConnection
+    await voiceA.leave(true);
+    expect(tracksA[0].stopped).toBe(true);
+    await waitFor(() => voiceB.getSnapshot().participants.filter((p) => !p.isSelf).length === 0);
+
+    voiceB.destroy();
+    expect(tracksB[0].stopped).toBe(true);
+    roomA.destroy();
+    roomB.destroy();
   });
 });
